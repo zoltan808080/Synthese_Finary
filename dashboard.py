@@ -1,15 +1,61 @@
 #!/usr/bin/env python3
-"""Cockpit Spéculatif & Analytics Streamlit v4.0.0 (Découverte Dynamique du Marché, Boussole Macro, Vigie Intra-CORE 35%, Sentinelle Zombies & Thèses CORE 1-Click)."""
+"""Cockpit Spéculatif & Analytics Streamlit v4.1.0 (Swing Trading 1–30j, Découverte Dynamique, Boussole Macro, Vigie Intra-CORE 35%, Sentinelle Zombies & Thèses CORE 1-Click)."""
 
 import json
 import os
+import re
 import subprocess
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime
 from dotenv import load_dotenv
 import pandas as pd
 import plotly.express as px
 import requests
 import streamlit as st
+
+_ENV_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")
+load_dotenv(_ENV_PATH, override=True)
+
+st.set_page_config(
+    page_title="Crypto Speculative Monitor & Analytics (v4.1)",
+    page_icon="🚀",
+    layout="wide",
+)
+
+
+def check_password():
+    expected_password = os.getenv("STREAMLIT_PASSWORD", "MonMotDePasseSecret123").strip().strip('"').strip("'")
+
+    def password_entered():
+        if "password" in st.session_state:
+            if st.session_state["password"].strip() == expected_password:
+                st.session_state["password_correct"] = True
+                del st.session_state["password"]
+            else:
+                st.session_state["password_correct"] = False
+
+    if "password_correct" not in st.session_state:
+        st.text_input(
+            "🔒 Veuillez saisir le mot de passe pour accéder au cockpit :",
+            type="password",
+            on_change=password_entered,
+            key="password",
+        )
+        return False
+    elif not st.session_state["password_correct"]:
+        st.text_input(
+            "🔒 Veuillez saisir le mot de passe pour accéder au cockpit :",
+            type="password",
+            on_change=password_entered,
+            key="password",
+        )
+        st.error("😕 Mot de passe incorrect.")
+        return False
+    return True
+
+
+if not check_password():
+    st.stop()
 
 from db_manager import (
     add_recommendation,
@@ -25,10 +71,8 @@ from db_manager import (
     toggle_auto_tp_sl,
     update_trade_amount,
     update_trade_levels,
-    # --- Nouveautés v3.6.0+ ---
     get_all_core_metadata,
     update_core_asset_metadata,
-    # --- Nouveautés v3.8.0 ---
     get_active_zombies,
     clear_zombie_record,
 )
@@ -36,41 +80,35 @@ from exchange_connectors import (
     get_all_exchange_crypto_balances,
     get_total_verified_cash,
 )
-# Import du gestionnaire centralisé Gemini
 from gemini_manager import (
     call_gemini_with_fallback,
     load_gemini_config,
     save_gemini_config,
 )
 
-# Import Moteur Macro SSOT (BTC.D, TOTAL3, Stablecoins, F&G, Circuit Breaker)
 try:
     from macro_market_engine import (
         get_complete_macro_context,
         fetch_fear_and_greed_index,
         check_circuit_breaker,
-        get_macro_market_indicators,
         format_macro_context_for_prompt,
     )
     MACRO_ENGINE_AVAILABLE = True
 except ImportError:
     MACRO_ENGINE_AVAILABLE = False
 
-# Import de la Sentinelle Actifs Zombies (v3.8.0)
 try:
     from zombie_sentinel import run_zombie_sentinel
     ZOMBIE_SENTINEL_AVAILABLE = True
 except ImportError:
     ZOMBIE_SENTINEL_AVAILABLE = False
 
-# Import du Moteur de Découverte Dynamique du Marché (v4.0.0)
 try:
     from market_discovery_engine import get_dynamic_speculative_candidates
     DISCOVERY_ENGINE_AVAILABLE = True
 except ImportError:
     DISCOVERY_ENGINE_AVAILABLE = False
 
-# Import du module central d'externalisation et d'administration des prompts (SSOT v3.5+)
 try:
     from prompt_loader import (
         get_system_prompt,
@@ -83,7 +121,6 @@ try:
 except ImportError:
     PROMPT_LOADER_AVAILABLE = False
 
-# Import du moteur Microstructure (Funding & Open Interest)
 try:
     from funding_oi_engine import get_funding_oi_summary
     FUNDING_ENGINE_AVAILABLE = True
@@ -96,7 +133,6 @@ try:
 except ImportError:
     RECONCILIATION_ENGINE_AVAILABLE = False
 
-# Import des moteurs d'analyse et d'audit
 try:
     from crypto_speculative_advisor import (
         calculate_unfied_crypto_categories,
@@ -107,19 +143,56 @@ try:
 except ImportError:
     EXPERT_ENGINE_AVAILABLE = False
 
-# Import du moteur RSI
 try:
     from rsi_engine import build_rsi_heatmap_dataframe
     RSI_ENGINE_AVAILABLE = True
 except ImportError:
     RSI_ENGINE_AVAILABLE = False
 
-# Import du moteur d'auto-ajustement TP/SL
 try:
     from auto_tpsl_engine import run_auto_tpsl_cycle
     AUTO_TPSL_AVAILABLE = True
 except ImportError:
     AUTO_TPSL_AVAILABLE = False
+
+
+# --- STYLING CSS : ORDER TICKETS & MONOSPACE TERMINAL ---
+st.markdown(
+    """
+    <style>
+    pre, code {
+        font-family: 'JetBrains Mono', 'Fira Code', 'Courier New', monospace !important;
+        letter-spacing: -0.2px;
+    }
+    div[data-testid="stChatMessage"] pre {
+        background-color: #121820 !important;
+        border: 1px solid #1f3a52 !important;
+        border-left: 4px solid #00ffcc !important;
+        border-radius: 6px !important;
+        padding: 12px !important;
+        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3) !important;
+    }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
+
+def compute_holding_days(taken_at_val) -> int:
+    """Calcule le nombre de jours écoulés depuis l'ouverture du trade."""
+    if not taken_at_val:
+        return 0
+    try:
+        s = str(taken_at_val).strip().split(".")[0]
+        for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d"):
+            try:
+                dt = datetime.strptime(s, fmt)
+                return max(0, (datetime.now() - dt).days)
+            except ValueError:
+                continue
+    except Exception:
+        pass
+    return 0
 
 
 @st.cache_data(ttl=15, show_spinner=False)
@@ -135,10 +208,6 @@ def get_cached_dynamic_candidates(top_n=15, min_volume_usd=4_000_000):
         except Exception:
             pass
     return [], []
-
-
-def clear_all_dashboard_caches():
-    st.cache_data.clear()
 
 
 @st.cache_data(ttl=300, show_spinner=False)
@@ -167,7 +236,6 @@ def get_cached_complete_macro_context():
 
 @st.cache_data(ttl=300, show_spinner=False)
 def get_cached_fear_and_greed():
-    """Source Unique de Vérité (SSOT) pour l'indice Fear & Greed (Cache 5 min)."""
     if MACRO_ENGINE_AVAILABLE:
         try:
             return fetch_fear_and_greed_index()
@@ -183,7 +251,6 @@ def get_cached_fear_and_greed():
 
 @st.cache_data(ttl=300, show_spinner=False)
 def get_cached_circuit_breaker():
-    """Source Unique de Vérité (SSOT) pour le Circuit Breaker BTC (Cache 5 min)."""
     if MACRO_ENGINE_AVAILABLE:
         try:
             return check_circuit_breaker()
@@ -198,7 +265,6 @@ def get_cached_circuit_breaker():
 
 
 def color_rsi(val):
-    """Applique un dégradé de couleur style Coinglass sur les cellules RSI."""
     if isinstance(val, (int, float)):
         if val <= 30:
             return "background-color: #1e4620; color: #00ff66; font-weight: bold"
@@ -213,7 +279,6 @@ def color_rsi(val):
 
 @st.cache_data(ttl=120, show_spinner=False)
 def get_cached_market_tech_micro_context(symbols_tuple):
-    """Génère et met en cache (2 min) la synthèse RSI & Microstructure."""
     symbols_list = list(symbols_tuple)
 
     rsi_context_str = "RSI Non disponible"
@@ -268,7 +333,6 @@ def get_cached_market_tech_micro_context(symbols_tuple):
 
 
 def build_market_tech_micro_context(open_pos=None, balances=None, dynamic_symbols=None):
-    """Agrège l'univers à screener : positions ouvertes + poche CORE + vivier dynamique."""
     symbols = {"BTC", "ETH", "SOL"}
     if dynamic_symbols:
         symbols.update(dynamic_symbols)
@@ -313,22 +377,18 @@ def compute_ai_liquidities(balances, eur_usd_rate=1.12, fallback_cash_eur=0.0):
 
 
 def extract_core_proposals_from_text(text: str):
-    """Extrait le bloc JSON machine 'core_proposals' généré par macro_arbitrage.md (v3.9.0+)."""
-    import re
     if not text or "core_proposals" not in text:
         return None
     match = re.search(r'```(?:json)?\s*(\{[\s\S]*?"core_proposals"[\s\S]*?\})\s*```', text, re.IGNORECASE)
     if match:
         try:
-            data = json.loads(match.group(1))
-            return data.get("core_proposals")
+            return json.loads(match.group(1)).get("core_proposals")
         except Exception:
             pass
     match2 = re.search(r'(\{[\s\S]*?"core_proposals"[\s\S]*?\})', text)
     if match2:
         try:
-            data = json.loads(match2.group(1))
-            return data.get("core_proposals")
+            return json.loads(match2.group(1)).get("core_proposals")
         except Exception:
             pass
     return None
@@ -337,7 +397,7 @@ def extract_core_proposals_from_text(text: str):
 def get_formatted_core_and_majors_breakdown(balances, eur_usd_rate=1.12, open_pos=None):
     if not balances:
         return "Aucun actif CORE ou Majeure détecté."
-    
+
     speculative_symbols = set()
     if open_pos:
         for p in open_pos:
@@ -357,49 +417,19 @@ def get_formatted_core_and_majors_breakdown(balances, eur_usd_rate=1.12, open_po
         asset_u = str(asset).upper().strip()
         if asset_u in ["EUR", "USD", "USDT", "USDC", "DAI", "FDUSD"] or asset_u in speculative_symbols:
             continue
-        
+
         amt = info.get("amount", 0.0) if isinstance(info, dict) else float(info)
         exch = info.get("exchange", "") if isinstance(info, dict) else ""
         lp = fetch_live_price(asset_u, exch) or 0.0
         val_eur = amt * lp
-        
+
         if val_eur >= 50.0:
             meta_info = core_meta.get(asset_u, {})
             status_str = f" [Thèse: {meta_info.get('thesis_status', 'ACTIVE')}]" if meta_info else ""
             note_str = f" (Note: {meta_info.get('notes')})" if meta_info and meta_info.get("notes") else ""
             breakdown.append(f"• {asset_u} : {amt:,.4f} unités @ {lp:,.4f} € = {val_eur:,.2f} € ({exch}){status_str}{note_str}")
-            
+
     return "\n".join(breakdown) if breakdown else "Aucun actif significatif uniquement détenu en CORE / Majeures."
-
-
-load_dotenv()
-
-st.set_page_config(
-    page_title="Crypto Speculative Monitor & Analytics",
-    page_icon="🚀",
-    layout="wide",
-)
-
-# --- STYLING CSS v3.7.0+ : ORDER TICKETS & MONOSPACE TERMINAL ---
-st.markdown(
-    """
-    <style>
-    pre, code {
-        font-family: 'JetBrains Mono', 'Fira Code', 'Courier New', monospace !important;
-        letter-spacing: -0.2px;
-    }
-    div[data-testid="stChatMessage"] pre {
-        background-color: #121820 !important;
-        border: 1px solid #1f3a52 !important;
-        border-left: 4px solid #00ffcc !important;
-        border-radius: 6px !important;
-        padding: 12px !important;
-        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3) !important;
-    }
-    </style>
-    """,
-    unsafe_allow_html=True,
-)
 
 
 @st.cache_data(ttl=60, show_spinner=False)
@@ -500,7 +530,7 @@ def fetch_live_price_cached(sym, exch, eur_usd_rate):
 
         return None
 
-    # 3. Fallback générique (Kraken ➔ CoinGecko)
+    # 3. Fallback générique Kraken
     try:
         res_k = requests.get(
             f"https://api.kraken.com/0/public/Ticker?pair={clean_sym}EUR",
@@ -525,7 +555,6 @@ def fetch_live_price(sym, exch):
     clean_exch = str(exch).upper().strip() if exch else ""
     if clean_sym in ["EUR", "USD"]:
         return 1.0 if clean_sym == "EUR" else (1.0 / eur_usd_rate)
-    # Toujours privilégier l'API de l'exchange détenteur (évite les collisions de tickers comme LIT entre OKX et Kraken)
     if clean_exch:
         res_exch = fetch_live_price_cached(sym, exch, eur_usd_rate)
         if res_exch is not None and res_exch > 0:
@@ -589,46 +618,11 @@ def send_telegram_notify(text):
         pass
 
 
-def check_password():
-    expected_password = os.getenv("STREAMLIT_PASSWORD", "MonMotDePasseSecret123")
-
-    def password_entered():
-        if "password" in st.session_state:
-            if st.session_state["password"] == expected_password:
-                st.session_state["password_correct"] = True
-                del st.session_state["password"]
-            else:
-                st.session_state["password_correct"] = False
-
-    if "password_correct" not in st.session_state:
-        st.text_input(
-            "🔒 Veuillez saisir le mot de passe pour accéder au cockpit :",
-            type="password",
-            on_change=password_entered,
-            key="password",
-        )
-        return False
-    elif not st.session_state["password_correct"]:
-        st.text_input(
-            "🔒 Veuillez saisir le mot de passe pour accéder au cockpit :",
-            type="password",
-            on_change=password_entered,
-            key="password",
-        )
-        st.error("😕 Mot de passe incorrect.")
-        return False
-    else:
-        return True
-
-
-if not check_password():
-    st.stop()
-
 init_db()
 
-st.title("🚀 Cockpit Spéculatif & Moonbag — Dashboard Analytics (v4.0.0)")
+st.title("🚀 Cockpit Spéculatif & Swing 1–30j — Dashboard Analytics (v4.1.0)")
 st.markdown(
-    "*Suivi multi-exchange temps réel, Découverte Dynamique du Marché (v4.0), Boussole Macro, Benchmark BTC (Alpha), Vigie CORE 35% & Thèses CORE 1-Click*"
+    "*Suivi multi-exchange temps réel, Découverte Dynamique du Marché, Boussole Macro, Benchmark BTC (Alpha), Vigie CORE 35% & Thèses CORE 1-Click*"
 )
 st.markdown("---")
 
@@ -730,9 +724,8 @@ else:
     )
 
 
-# Pre-fetch optimisé des prix en parallèle (Multi-threading) incluant les pépites découvertes
+# Pre-fetch optimisé des prix en parallèle
 active_symbols_set = {"BTC", "ETH", "SOL"}
-# Découverte dynamique chargée uniquement à la demande dans les onglets concernés (évite de bloquer l'affichage initial)
 
 try:
     _open_pos_pre = get_cached_open_positions()
@@ -743,7 +736,7 @@ try:
                     str(_p[1]).upper().replace("USDT", "").replace("EUR", "").strip()
                 )
 except Exception:
-    pass
+    _open_pos_pre = []
 
 try:
     _balances_pre = get_cached_crypto_balances()
@@ -752,7 +745,7 @@ try:
             if _asset not in ["USDT", "USDC", "EUR", "USD"]:
                 active_symbols_set.add(str(_asset).upper().strip())
 except Exception:
-    pass
+    _balances_pre = {}
 
 _pos_exch_pairs = tuple(sorted([
     (str(_p[1]).upper().replace("USDT", "").replace("EUR", "").strip(), str(_p[2]).upper().strip())
@@ -764,7 +757,6 @@ _bulk_prices_map = (
     else {}
 )
 
-# Récupération du prix live du BTC pour le benchmarking Alpha (v3.5+)
 btc_live_eur = fetch_live_price("BTC", "KRAKEN") or fetch_live_price("BTC", "OKX") or 1.0
 
 # ==========================================
@@ -772,13 +764,12 @@ btc_live_eur = fetch_live_price("BTC", "KRAKEN") or fetch_live_price("BTC", "OKX
 # ==========================================
 if active_view == "📊 Positions Actives (Live & BTC)":
     with st.expander("📖 Guide de lecture & Répartition du Portefeuille"):
-        st.markdown(f"""
+        st.markdown("""
             Inventaire global et ventilation de votre capital en temps réel (Autonome & 100% direct exchanges) :
-            * **Ligne 1 (Macro & Sentiment) :** Fear & Greed Index, Circuit Breaker BTC, Dominance BTC (BTC.D), TOTAL3 (Cap. Alts hors BTC/ETH) et Poudre sèche Stablecoins Globales.
-            * **Ligne 2 (Allocations) :** Volume Total Crypto, Majeures (BTC/ETH), Poche CORE, Poche Spéculative Total (Moonbag) et Stables/Cash.
-            * **Boussole de Flux Macro (v3.9.1) :** Lecture croisée (BTC.D x Dynamique BTC) modulant le niveau de sélectivité Alpha et le Score de Confluence IA sans blocage binaire arbitraire.
-            * **Vigie 35% Intra-CORE (v3.6) :** Contrôle strict de surconcentration au sein de la poche long terme.
-            """)
+            * **Doctrine Swing Trading (1–30 jours) :** Objectifs calibrés sur **TP1 (+22 %)** (allègement 50 % + Break-Even), **TP2 (+50 %)** (trailing stop High-Water Mark) et **Time-Stop à 21–30 jours** si stagnation.
+            * **Boussole de Flux Macro :** Lecture croisée (BTC.D x Dynamique BTC) modulant le niveau de sélectivité Alpha et le Score de Confluence IA.
+            * **Vigie 35% Intra-CORE :** Contrôle strict de surconcentration au sein de la poche long terme.
+        """)
 
     positions = get_cached_open_positions()
     auto_tpsl_map = get_auto_tp_sl_status()
@@ -800,9 +791,12 @@ if active_view == "📊 Positions Actives (Live & BTC)":
             entry_eur = float(p[3]) if p[3] is not None else 0.0
             amount_eur = float(p[4]) if p[4] is not None else 0.0
             tp1_eur = float(p[5]) if len(p) > 5 and p[5] is not None else 0.0
+            tp2_eur = float(p[6]) if len(p) > 6 and p[6] is not None else 0.0
             sl_eur = float(p[7]) if len(p) > 7 and p[7] is not None else 0.0
             step_val = p[9] if len(p) > 9 and p[9] is not None else "ENTRY"
-            
+            taken_at_val = p[10] if len(p) > 10 else None
+            hold_days = compute_holding_days(taken_at_val)
+
             btc_entry_eur = float(p[12]) if (len(p) > 12 and p[12] is not None and float(p[12]) > 0) else btc_live_eur
             is_auto = auto_tpsl_map.get(pos_id, True)
 
@@ -830,6 +824,9 @@ if active_view == "📊 Positions Actives (Live & BTC)":
             elif sl_eur > 0 and live_eur <= (sl_eur * 1.05):
                 status = "🛑 SL FRÔLÉ"
                 at_risk_count += 1
+            elif hold_days >= 21 and step_val == "ENTRY":
+                status = "⏰ TIME-STOP (≥21j)"
+                at_risk_count += 1
             else:
                 status = "🟢 ACTIF (À Risque)"
                 at_risk_count += 1
@@ -845,6 +842,7 @@ if active_view == "📊 Positions Actives (Live & BTC)":
                 "Mode": "🤖 Auto IA" if is_auto else "👤 Manuel",
                 "Symbole": sym,
                 "Exchange": exch,
+                "Jours": hold_days,
                 "Prix Entrée": entry_eur * curr_multiplier,
                 "Prix Actuel": live_eur * curr_multiplier,
                 "Montant Initial": amount_eur * curr_multiplier,
@@ -853,6 +851,7 @@ if active_view == "📊 Positions Actives (Live & BTC)":
                 "PnL (%)": pnl_pct,
                 "Alpha vs BTC": alpha_btc_pct,
                 "TP1": tp1_eur * curr_multiplier,
+                "TP2": (tp2_eur if tp2_eur > 0 else entry_eur * 1.50) * curr_multiplier,
                 "Stop-Loss": sl_eur * curr_multiplier,
                 "Statut": status,
             })
@@ -939,7 +938,7 @@ if active_view == "📊 Positions Actives (Live & BTC)":
     stables_cap_b = macro_metrics.get("stablecoins_cap_b", 170.0)
 
     # ==========================================
-    # 🧭 COMPOSANT v3.9.1 : BOUSSOLE DE FLUX MACRO (MARKET COMPASS)
+    # 🧭 BOUSSOLE DE FLUX MACRO (MARKET COMPASS)
     # ==========================================
     if is_crash or (crash_val <= -3.0 and btc_d >= 60.0):
         st.markdown(
@@ -965,7 +964,7 @@ if active_view == "📊 Positions Actives (Live & BTC)":
                 </div>
                 <div style="font-size: 13px; color: #e0e0e0; margin-top: 4px;">
                     <b>Dynamique :</b> Le Bitcoin concentre le flux directeur mais aucun verrou binaire n'est actif (Pilier Macro : <b>3/5 ⭐</b>).<br>
-                    <b>Posture :</b> Trading Moonbag et arbitrages CORE <b>AUTORISÉS sous sélectivité Alpha</b> (privilégier les actifs avec Alpha vs BTC positif et RSI sain validant <b>&ge; 4/5 ⭐</b> de Confluence).
+                    <b>Posture :</b> Trading Swing et arbitrages CORE <b>AUTORISÉS sous sélectivité Alpha</b> (privilégier les actifs avec Alpha vs BTC positif et RSI sain validant <b>&ge; 4/5 ⭐</b> de Confluence).
                 </div>
             </div>
             """,
@@ -979,7 +978,7 @@ if active_view == "📊 Positions Actives (Live & BTC)":
                     ⚖️ BOUSSOLE MACRO : CANAL D'ÉQUILIBRE (BALANCED_ROTATION) — DOMINANCE À {btc_d:.1f}%
                 </div>
                 <div style="font-size: 12px; color: #ddd; margin-top: 3px;">
-                    Respiration saine du marché (Pilier Macro : <b>4/5 ⭐</b>). Conditions nominales pour les arbitrages intra-CORE et l'ouverture de setups Moonbag (&ge; 4/5 ⭐).
+                    Respiration saine du marché (Pilier Macro : <b>4/5 ⭐</b>). Conditions nominales pour les arbitrages intra-CORE et l'ouverture de setups Swing 1–30j (&ge; 4/5 ⭐).
                 </div>
             </div>
             """,
@@ -1002,7 +1001,6 @@ if active_view == "📊 Positions Actives (Live & BTC)":
 
     st.markdown("#### 🌐 Sentiment & Macro-Marché Globale")
     m_col1, m_col2, m_col3, m_col4, m_col5 = st.columns(5)
-    
     m_col1.metric("Fear & Greed Index", f"{fng_data['value']}/100", delta=f"{fng_data['classification']}")
     m_col2.metric("Circuit Breaker BTC", f"{crash_val:+.2f}% (24h)", delta="NORMAL 🟢" if not is_crash else "DÉFENSIF 🚨", delta_color="normal" if not is_crash else "inverse")
     m_col3.metric("Dominance BTC (BTC.D)", f"{btc_d:.1f} %", delta="Expansion Alts < 57.5%" if btc_d < 57.5 else ("Canal Équilibre" if btc_d < 60.0 else "Sélectivité Alpha (BTC-Led)"), delta_color="off")
@@ -1040,7 +1038,7 @@ if active_view == "📊 Positions Actives (Live & BTC)":
         labels_global = [
             "Majeures (BTC/ETH)",
             "Poche CORE",
-            "Spéculatif (Moonbag)",
+            "Spéculatif (Swing 1–30j)",
             "Stables & Cash",
         ]
         values_global = [
@@ -1075,7 +1073,7 @@ if active_view == "📊 Positions Actives (Live & BTC)":
             f" {curr_symbol} ({pct_core:.1f}%)"
         )
         st.write(
-            f"• **Spéculatif (Moonbag) :**"
+            f"• **Spéculatif (Swing 1–30j) :**"
             f" {val_speculative * curr_multiplier:,.2f} {curr_symbol}"
             f" ({pct_spec:.1f}%)"
         )
@@ -1130,7 +1128,6 @@ if active_view == "📊 Positions Actives (Live & BTC)":
             )
             st.plotly_chart(fig_core, width="stretch")
 
-            # --- VIGIE DE CONCENTRATION INTRA-CORE (35% MAX) ---
             val_core_disp = val_core * curr_multiplier
             plafond_35_disp = val_core_disp * 0.35
             core_meta_map = get_all_core_metadata()
@@ -1139,8 +1136,7 @@ if active_view == "📊 Positions Actives (Live & BTC)":
 
             for asset, val_disp in sorted(dict_core.items(), key=lambda x: x[1], reverse=True):
                 intra_pct = (val_disp / val_core_disp) * 100.0 if val_core_disp > 0 else 0.0
-                asset_meta = core_meta_map.get(asset, {"thesis_status": "ACTIVE", "notes": ""})
-                
+
                 if intra_pct >= 35.0:
                     bar_color = "#ff4d4d"
                     badge_status = "🚨 PLAFOND DÉPASSÉ"
@@ -1161,14 +1157,13 @@ if active_view == "📊 Positions Actives (Live & BTC)":
                     """,
                     unsafe_allow_html=True
                 )
-                
+
                 progress_val = min(1.0, max(0.0, intra_pct / 35.0))
                 st.progress(progress_val)
 
                 if intra_pct >= 35.0:
                     st.caption(f"✂️ Écrêtage requis : **{delta_cap:,.2f} {curr_symbol}** à réallouer vers BTC/Cash.")
 
-            # --- ÉDITION QUALIFICATIVE & CYCLE DE VIE DU CORE ---
             with st.expander("🏷️ Cycle de vie & Thèses CORE"):
                 sel_core_asset = st.selectbox(
                     "Actif CORE à qualifier",
@@ -1176,13 +1171,13 @@ if active_view == "📊 Positions Actives (Live & BTC)":
                     key="sel_core_meta_asset"
                 )
                 current_meta = core_meta_map.get(sel_core_asset, {"thesis_status": "ACTIVE", "notes": ""})
-                
+
                 status_options = {
                     "ACTIVE": "🟢 Pilier Actif (Thèse intacte)",
                     "WATCHLIST_TRIM": "🟡 Surveillance / À écrémer (Prise de profit)",
                     "EXIT_RECOMMENDED": "🔴 Sortie recommandée (Coût d'opportunité / Risque)"
                 }
-                
+
                 curr_status_key = current_meta.get("thesis_status", "ACTIVE")
                 status_idx = list(status_options.keys()).index(curr_status_key) if curr_status_key in status_options else 0
 
@@ -1193,11 +1188,11 @@ if active_view == "📊 Positions Actives (Live & BTC)":
                     index=status_idx,
                     key=f"status_select_{sel_core_asset}"
                 )
-                
+
                 new_notes = st.text_input(
                     "Note stratégique / Thèse",
                     value=current_meta.get("notes", ""),
-                    placeholder="Ex: Actif de flux USDT sans thèse long terme ou Pilier L1",
+                    placeholder="Ex: Pilier L1 / Infrastructure DeFi",
                     key=f"notes_input_{sel_core_asset}"
                 )
 
@@ -1216,7 +1211,7 @@ if active_view == "📊 Positions Actives (Live & BTC)":
                 df_spec_pie,
                 names="Symbole",
                 values="Valeur Actuelle",
-                title="🚀 Spéculatif (Moonbag BDD)",
+                title="🚀 Spéculatif (Swing 1–30j)",
                 hole=0.4,
             )
             fig_spec.update_traces(textposition="inside", textinfo="percent+label")
@@ -1321,7 +1316,7 @@ if active_view == "📊 Positions Actives (Live & BTC)":
                         "background-color: rgba(0, 255, 102, 0.2); color: #00ff66;"
                         " font-weight: bold;"
                     )
-                elif "SL FRÔLÉ" in str(statut):
+                elif "SL FRÔLÉ" in str(statut) or "TIME-STOP" in str(statut):
                     styles[stat_idx] = (
                         "background-color: rgba(255, 165, 0, 0.2); color: #ffa500;"
                         " font-weight: bold;"
@@ -1334,6 +1329,7 @@ if active_view == "📊 Positions Actives (Live & BTC)":
             styler = styler.map(style_alpha_btc, subset=["Alpha vs BTC"])
 
             styler = styler.format({
+                "Jours": "{:d}j",
                 "Prix Entrée": f"{{:.4f}} {curr_symbol}",
                 "Prix Actuel": f"{{:.4f}} {curr_symbol}",
                 "Montant Initial": f"{{:,.2f}} {curr_symbol}",
@@ -1342,6 +1338,7 @@ if active_view == "📊 Positions Actives (Live & BTC)":
                 "PnL (%)": "{:+.2f}%",
                 "Alpha vs BTC": "{:+.2f}% ₿",
                 "TP1": f"{{:.4f}} {curr_symbol}",
+                "TP2": f"{{:.4f}} {curr_symbol}",
                 "Stop-Loss": f"{{:.4f}} {curr_symbol}",
                 "Marge SL": "{:+.1f}%",
             })
@@ -1356,12 +1353,12 @@ if active_view == "📊 Positions Actives (Live & BTC)":
                     st.markdown(
                         f"""
                         <div style="padding: 15px; border-radius: 10px; border: 1px solid #303030; margin-bottom: 10px; background-color: #1e1e1e;">
-                            <h4 style="margin: 0; color: #00ffcc;">{row['Symbole']} <span style="font-size: 12px; color: #888;">({row['Exchange']})</span> — <span style="color: #00ffcc;">[{row['Mode']}]</span> — <span style="color: {pnl_color};">{row['Statut']}</span></h4>
+                            <h4 style="margin: 0; color: #00ffcc;">{row['Symbole']} <span style="font-size: 12px; color: #888;">({row['Exchange']} | {row['Jours']}j)</span> — <span style="color: #00ffcc;">[{row['Mode']}]</span> — <span style="color: {pnl_color};">{row['Statut']}</span></h4>
                             <p style="margin: 5px 0 0 0; font-size: 14px;">
                                 <b>Valeur :</b> {row['Valeur Actuelle']:,.2f} {curr_symbol} | <b>PnL :</b> <span style="color: {pnl_color};">{row['PnL (%)']:+.2f}% ({row['PnL (€/$)']:+,.2f} {curr_symbol})</span><br>
                                 <b>Alpha vs BTC :</b> <span style="color: {alpha_color}; font-weight: bold;">{row['Alpha vs BTC']:+.2f}% ₿</span><br>
                                 <b>Prix Actuel :</b> {row['Prix Actuel']:.4f} {curr_symbol} (Entrée : {row['Prix Entrée']:.4f})<br>
-                                <b>TP1 :</b> {row['TP1']:.4f} {curr_symbol} | <b>SL :</b> {row['Stop-Loss']:.4f} {curr_symbol}
+                                <b>TP1 :</b> {row['TP1']:.4f} {curr_symbol} | <b>TP2 :</b> {row['TP2']:.4f} {curr_symbol} | <b>SL :</b> {row['Stop-Loss']:.4f} {curr_symbol}
                             </p>
                         </div>
                         """,
@@ -1420,8 +1417,8 @@ if active_view == "📊 Positions Actives (Live & BTC)":
                     format_func=lambda x: (
                         f"ID {x} - {df_pos[df_pos['ID'] == x]['Symbole'].values[0]} |"
                         f" Entrée:"
-                        f" {df_pos[df_pos['ID'] == x]['Prix Entrée'].values[0]} | PnL:"
-                        f" {df_pos[df_pos['ID'] == x]['PnL (%)'].values[0]}"
+                        f" {df_pos[df_pos['ID'] == x]['Prix Entrée'].values[0]:.4f} | PnL:"
+                        f" {df_pos[df_pos['ID'] == x]['PnL (%)'].values[0]:+.2f}%"
                     ),
                     key="be_select",
                 )
@@ -1430,10 +1427,11 @@ if active_view == "📊 Positions Actives (Live & BTC)":
                 if st.button("🛡️ Passer en Break-Even", type="primary"):
                     be_row = df_pos[df_pos["ID"] == selected_be_id].iloc[0]
                     set_trade_break_even(selected_be_id)
+                    get_cached_open_positions.clear()
                     send_telegram_notify(
                         f"🛡️ *POSITION SÉCURISÉE (BREAK-EVEN)*\n•"
                         f" **{be_row['Symbole']}** (ID {selected_be_id})\n• Nouveau SL"
-                        f" calé sur prix d'entrée : *{be_row['Prix Entrée']}*"
+                        f" calé sur prix d'entrée : *{be_row['Prix Entrée']:.4f}*"
                     )
                     st.success(
                         f"✅ Stop-Loss de la position ID {selected_be_id} ajusté au prix"
@@ -1445,7 +1443,7 @@ if active_view == "📊 Positions Actives (Live & BTC)":
             @st.fragment
             def render_sl_tp_editor_fragment():
                 st.markdown(
-                    "**Ajuster manuellement ou via les raccourcis (-10%, -15%, -20%) les"
+                    "**Ajuster manuellement ou via les raccourcis Swing (-8%, -10%, -12%, -15%) les"
                     " paliers TP / SL**"
                 )
                 selected_edit_id = st.selectbox(
@@ -1459,47 +1457,47 @@ if active_view == "📊 Positions Actives (Live & BTC)":
                 )
 
                 curr_row = df_pos[df_pos["ID"] == selected_edit_id].iloc[0]
-                raw_entry = curr_row["Prix Entrée"]
-                raw_tp1 = curr_row["TP1"]
-                raw_sl = curr_row["Stop-Loss"]
+                raw_entry = float(curr_row["Prix Entrée"])
+                raw_tp1 = float(curr_row["TP1"])
+                raw_tp2 = float(curr_row["TP2"])
+                raw_sl = float(curr_row["Stop-Loss"])
 
                 state_key = f"preset_sl_val_{selected_edit_id}"
                 if state_key not in st.session_state:
                     st.session_state[state_key] = (
-                        float(raw_sl) if raw_sl > 0 else float(raw_entry * 0.88)
+                        raw_sl if raw_sl > 0 else round(raw_entry * 0.88, 6)
                     )
 
                 st.markdown(
-                    "**⚡ Raccourcis de calcul SL rapide (par rapport au prix d'entrée)"
-                    " :**"
+                    "**⚡ Raccourcis de calcul SL rapide (par rapport au prix d'entrée) :**"
                 )
                 r_c1, r_c2, r_c3, r_c4 = st.columns(4)
 
-                if r_c1.button("-10% (Resserré)", key="btn_sl_10"):
-                    st.session_state[state_key] = float(raw_entry * 0.90)
+                if r_c1.button("-8% (Serré)", key="btn_sl_8"):
+                    st.session_state[state_key] = round(raw_entry * 0.92, 6)
                     st.rerun()
-                if r_c2.button("-15% (Standard)", key="btn_sl_15"):
-                    st.session_state[state_key] = float(raw_entry * 0.85)
+                if r_c2.button("-10% (Swing Std)", key="btn_sl_10"):
+                    st.session_state[state_key] = round(raw_entry * 0.90, 6)
                     st.rerun()
-                if r_c3.button("-20% (Modéré)", key="btn_sl_20"):
-                    st.session_state[state_key] = float(raw_entry * 0.80)
+                if r_c3.button("-12% (Tactique)", key="btn_sl_12"):
+                    st.session_state[state_key] = round(raw_entry * 0.88, 6)
                     st.rerun()
-                if r_c4.button("-30% (Large)", key="btn_sl_30"):
-                    st.session_state[state_key] = float(raw_entry * 0.88)
+                if r_c4.button("-15% (Max)", key="btn_sl_15"):
+                    st.session_state[state_key] = round(raw_entry * 0.85, 6)
                     st.rerun()
 
                 e_col1, e_col2, e_col3 = st.columns(3)
                 with e_col1:
                     new_tp1 = st.number_input(
-                        f"Nouveau TP1 ({curr_symbol})",
-                        value=float(raw_tp1) if raw_tp1 > 0 else float(raw_entry * 1.22),
+                        f"Nouveau TP1 (+22% Swing) ({curr_symbol})",
+                        value=raw_tp1 if raw_tp1 > 0 else round(raw_entry * 1.22, 6),
                         format="%.4f",
                         key=f"input_tp1_{selected_edit_id}",
                     )
                 with e_col2:
                     new_tp2 = st.number_input(
-                        f"Nouveau TP2 ({curr_symbol})",
-                        value=float(raw_entry * 1.50),
+                        f"Nouveau TP2 (+50% Ext.) ({curr_symbol})",
+                        value=raw_tp2 if raw_tp2 > 0 else round(raw_entry * 1.50, 6),
                         format="%.4f",
                         key=f"input_tp2_{selected_edit_id}",
                     )
@@ -1518,6 +1516,7 @@ if active_view == "📊 Positions Actives (Live & BTC)":
                         tp2_price=new_tp2 / curr_multiplier,
                         sl_price=new_sl / curr_multiplier,
                     )
+                    get_cached_open_positions.clear()
 
                     if state_key in st.session_state:
                         del st.session_state[state_key]
@@ -1525,7 +1524,7 @@ if active_view == "📊 Positions Actives (Live & BTC)":
                     send_telegram_notify(
                         f"✏️ *PALIERS MIS À JOUR VIA DASHBOARD*\n•"
                         f" **{curr_row['Symbole']}** (ID {selected_edit_id})\n• Nouveau TP1"
-                        f" : {new_tp1:.4f} {curr_symbol}\n• Nouveau SL : {new_sl:.4f}"
+                        f" : {new_tp1:.4f} {curr_symbol} | TP2 : {new_tp2:.4f} {curr_symbol}\n• Nouveau SL : {new_sl:.4f}"
                         f" {curr_symbol}"
                     )
                     st.success(
@@ -1533,7 +1532,6 @@ if active_view == "📊 Positions Actives (Live & BTC)":
                         f" {selected_edit_id}) !"
                     )
                     st.rerun()
-
 
             render_sl_tp_editor_fragment()
 
@@ -1564,6 +1562,7 @@ if active_view == "📊 Positions Actives (Live & BTC)":
                     key="btn_enable_auto",
                 ):
                     toggle_auto_tp_sl(selected_auto_id, True)
+                    get_cached_open_positions.clear()
                     send_telegram_notify(
                         f"🤖 *MODE AUTO TP/SL ACTIVÉ VIA WEB*\n•"
                         f" **{auto_row['Symbole']}** (ID {selected_auto_id}) est désormais"
@@ -1582,6 +1581,7 @@ if active_view == "📊 Positions Actives (Live & BTC)":
                     key="btn_disable_auto",
                 ):
                     toggle_auto_tp_sl(selected_auto_id, False)
+                    get_cached_open_positions.clear()
                     send_telegram_notify(
                         f"👤 *MODE AUTO TP/SL DÉSACTIVÉ VIA WEB*\n•"
                         f" **{auto_row['Symbole']}** (ID {selected_auto_id}) repasse en"
@@ -1683,7 +1683,7 @@ if active_view == "📊 Positions Actives (Live & BTC)":
             m3.metric("Ratio W / L", f"{wins}W / {losses}L")
             m4.metric("Total Clôturés", f"{total_trades}")
 
-            df_display = df_closed[[
+            df_display_closed = df_closed[[
                 "Symbole",
                 "Exchange",
                 "Prix Entrée (€)",
@@ -1701,7 +1701,7 @@ if active_view == "📊 Positions Actives (Live & BTC)":
                     return f"color: {color}; font-weight: bold;"
                 return ""
 
-            styled_df = df_display.style.format({
+            styled_df = df_display_closed.style.format({
                 "Prix Entrée (€)": "{:.4f} €",
                 "Prix Sortie (€)": "{:.4f} €",
                 "Investi (€)": "{:.2f} €",
@@ -1719,11 +1719,11 @@ elif active_view == "🔥 Microstructure & Dérivés":
     with st.expander("📖 Guide de lecture — Microstructure & Dérivés"):
         st.markdown("""
             Analyse du sentiment de marché dérivés sur les actifs de votre portefeuille :
-            * **Funding Rate (8h) :** Taux d'intérêt payé entre Longs et Shorts. 
+            * **Funding Rate (8h) :** Taux d'intérêt payé entre Longs et Shorts.
               * **> +0.03%** : Surchauffe acheteuse (risque de Long Squeeze).
               * **< -0.01%** : Surchauffe vendeuse (opportunité de Short Squeeze).
             * **Open Interest (OI) :** Capital total engagé sur les marchés à terme.
-            """)
+        """)
 
     st.subheader("🔥 Microstructure de Marché — Funding Rates & Open Interest")
 
@@ -1731,16 +1731,18 @@ elif active_view == "🔥 Microstructure & Dérivés":
         st.warning("⚠️ Le module `funding_oi_engine.py` est introuvable.")
     else:
         user_crypto_list = set()
-        if "enriched_positions" in locals() and enriched_positions:
-            for p in enriched_positions:
-                user_crypto_list.add(p["Symbole"])
+        for p in (get_cached_open_positions() or []):
+            if len(p) > 1 and p[1]:
+                user_crypto_list.add(str(p[1]).upper().replace("USDT", "").replace("EUR", "").strip())
 
-        if "all_crypto_balances" in locals() and all_crypto_balances:
-            for asset in all_crypto_balances.keys():
+        try:
+            _bal_tab2 = get_cached_crypto_balances() or {}
+            for asset in _bal_tab2.keys():
                 if asset not in ["USDT", "USDC", "EUR", "USD"]:
-                    user_crypto_list.add(asset)
+                    user_crypto_list.add(str(asset).upper().strip())
+        except Exception:
+            pass
 
-        # Ingestion des pépites du vivier dynamique de marché (v4.0.0)
         if DISCOVERY_ENGINE_AVAILABLE:
             try:
                 _, dyn_syms_tab2 = get_cached_dynamic_candidates(top_n=15)
@@ -1749,11 +1751,9 @@ elif active_view == "🔥 Microstructure & Dérivés":
                 pass
 
         if not user_crypto_list:
-            user_crypto_list = {
-                "BTC", "ETH", "SOL", "HYPE", "WLD", "ENA", "SEI", "APT",
-            }
+            user_crypto_list = {"BTC", "ETH", "SOL", "HYPE", "WLD", "ENA", "SEI", "APT"}
 
-        col_btn, col_info = st.columns([1, 4])
+        col_btn, _ = st.columns([1, 4])
         with col_btn:
             refresh_foi = st.button("🔄 Rafraîchir Funding/OI", key="btn_refresh_foi")
 
@@ -1869,11 +1869,11 @@ elif active_view == "🔔 Centre d'Alertes":
     with st.expander("📖 Guide du Centre d'Alertes, Réconciliation & Zombies"):
         st.markdown("""
             Vigie automatisée de votre cockpit :
-            * **Rapprochement BDD vs Exchanges :** Détecte les lignes fantômes, les écarts de volumes et les nouveaux trades manuels.
-            * **Sentinelle des Actifs Zombies (v3.8) :** Détecte l'attrition d'Alpha à 30 jours (Alpha <= -15%), avec immunité pour les trades récents (<21j) et les piliers CORE actifs.
-            * **Alerte d'Exposition Spéculative :** Surveille si la poche dépasse les seuils de tolérance (12% et 15%), basée sur le calcul live exact.
+            * **Rapprochement BDD vs Exchanges :** Détecte les lignes fantômes (y compris reliquats < 1,50 €), les écarts de volumes et les nouveaux trades manuels.
+            * **Sentinelle des Actifs Zombies :** Détecte l'attrition d'Alpha à 30 jours (Alpha <= -15%), avec immunité pour les trades récents (<21j) et les piliers CORE actifs.
+            * **Alerte d'Exposition Spéculative :** Surveille si la poche dépasse les seuils de tolérance (12% et 15%).
             * **Radar TP / SL en Direct :** Détecte si vos actifs ouverts frôlent les Stop-Loss ou atteignent les Take-Profits.
-            """)
+        """)
 
     st.subheader("🕵️ Rapprochement BDD vs Réalité des Exchanges")
     st.markdown(
@@ -1967,7 +1967,7 @@ elif active_view == "🔔 Centre d'Alertes":
                 b_col1, b_col2 = st.columns(2)
                 with b_col1:
                     if st.button(
-                        f"🎯 Activer Moonbag ({d_sym} — {disp_cost:,.2f} {curr_symbol})",
+                        f"🎯 Activer Swing 1–30j ({d_sym} — {disp_cost:,.2f} {curr_symbol})",
                         key=f"web_add_manual_{d_sym}_{d_exch}",
                     ):
                         rec_id = add_recommendation(
@@ -1977,7 +1977,7 @@ elif active_view == "🔔 Centre d'Alertes":
                             amount_eur=cost_eur,
                             tp1_price=price_eur * 1.22,
                             tp2_price=price_eur * 1.50,
-                            sl_price=price_eur * 0.60,
+                            sl_price=price_eur * 0.88,
                             sl_type="invalidation",
                             btc_price_entry=btc_live_eur,
                         )
@@ -1985,12 +1985,12 @@ elif active_view == "🔔 Centre d'Alertes":
                         get_cached_open_positions.clear()
                         get_cached_reconciliation_audit.clear()
                         send_telegram_notify(
-                            f"🎯 *TRADE MOONBAG ONBOARDÉ VIA WEB*\n• **{d_sym}**"
+                            f"🎯 *TRADE SWING ONBOARDÉ VIA WEB*\n• **{d_sym}**"
                             f" ({disp_cost:,.2f} {curr_symbol} @ {disp_price:.4f}"
-                            f" {curr_symbol}) ajouté au cockpit en mode Auto/IA par défaut."
+                            f" {curr_symbol}) ajouté avec TP1 +22% / TP2 +50% / SL -12%."
                         )
                         st.success(
-                            f"✅ Position {d_sym} intégrée avec succès au cockpit Moonbag !"
+                            f"✅ Position {d_sym} intégrée avec succès au cockpit Swing !"
                         )
                         st.rerun()
 
@@ -2019,9 +2019,9 @@ elif active_view == "🔔 Centre d'Alertes":
     st.markdown("---")
 
     # =========================================================================
-    # 🧟 COMPOSANT v3.8.0 : SENTINELLE DES ACTIFS ZOMBIES (ANTI-BAGHOLDING)
+    # 🧟 SENTINELLE DES ACTIFS ZOMBIES (ANTI-BAGHOLDING)
     # =========================================================================
-    st.subheader("🧟 Sentinelle des Actifs Zombies (Anti-Bagholding v3.8.0)")
+    st.subheader("🧟 Sentinelle des Actifs Zombies (Anti-Bagholding)")
     st.markdown(
         "Surveillance continue de l'attrition d'Alpha face au Bitcoin. Les actifs subissant un décrochage "
         "critique (> -15.0% sur 30 jours) sont signalés pour éviction, sauf veto technique de survente."
@@ -2060,7 +2060,6 @@ elif active_view == "🔔 Centre d'Alertes":
             z_val = float(z[5] or 0.0) * curr_multiplier
             z_rsi = float(z[6] or 50.0)
             z_sev = z[7] or "STANDARD"
-            z_detected = z[8]
 
             border_c = "#ff4d4d" if z_sev == "CRITICAL" else "#ffa500"
             bg_c = "#2a1515" if z_sev == "CRITICAL" else "#2a2215"
@@ -2094,12 +2093,12 @@ elif active_view == "🔔 Centre d'Alertes":
                 if has_rsi_veto:
                     st.caption(f"⏸️ Vente au marché interdite car {z_sym} est en survente extrême. Attendre le rebond vers RSI 50.")
                 else:
-                    st.caption(f"✂️ Action immédiate : Passer un ordre LIMIT de vente pour arbitrer vers BTC.")
+                    st.caption("✂️ Action immédiate : Passer un ordre LIMIT de vente pour arbitrer vers BTC.")
     else:
         st.success("🟢 **Santé du portefeuille optimale :** Aucun actif zombie détecté. Le capital est protégé contre l'attrition lente face au Bitcoin.")
 
     st.markdown("---")
-    st.subheader("🔥 Heatmap RSI Multi-Timeframe (Screener v2.9)")
+    st.subheader("🔥 Heatmap RSI Multi-Timeframe")
     st.markdown(
         "Cartographie en temps réel du RSI (15m, 1h, 4h, 1D) sur vos actifs et"
         " positions actives :"
@@ -2154,7 +2153,13 @@ elif active_view == "🔔 Centre d'Alertes":
     st.subheader("🔔 Vigie des Risques & Marché")
 
     alerts_list = []
-    spec_pct = pct_spec if "pct_spec" in locals() else 10.0
+    if EXPERT_ENGINE_AVAILABLE:
+        try:
+            spec_pct = calculate_unfied_crypto_categories().get("speculative_pct", 10.0)
+        except Exception:
+            spec_pct = 10.0
+    else:
+        spec_pct = 10.0
 
     if spec_pct > 15.0:
         alerts_list.append({
@@ -2190,7 +2195,7 @@ elif active_view == "🔔 Centre d'Alertes":
             "level": "CRITICAL" if any(z[7] == "CRITICAL" for z in zombies_in_db) else "WARNING",
             "title": f"🧟 {len(zombies_in_db)} Actif(s) Zombie(s) sous surveillance",
             "desc": (
-                f"Lignes accusant un coût d'opportunité sévère vs BTC (> -15.0% d'Alpha). "
+                "Lignes accusant un coût d'opportunité sévère vs BTC (> -15.0% d'Alpha). "
                 "Consultez la section dédiée ci-dessus pour arbitrer."
             ),
         })
@@ -2204,6 +2209,7 @@ elif active_view == "🔔 Centre d'Alertes":
             _v_entry = float(_vp[3]) if _vp[3] is not None else 0.0
             tp1 = float(_vp[5]) if len(_vp) > 5 and _vp[5] is not None else 0.0
             sl = float(_vp[7]) if len(_vp) > 7 and _vp[7] is not None else 0.0
+            _v_step = _vp[9] if len(_vp) > 9 and _vp[9] is not None else "ENTRY"
             current_price = fetch_live_price(sym, exch) or _v_entry
 
             if sl <= 0.0:
@@ -2227,6 +2233,15 @@ elif active_view == "🔔 Centre d'Alertes":
                         "desc": (
                             f"Prix actuel ({current_price:.4f} {curr_symbol}) proche du"
                             f" Stop-Loss ({sl:.4f} {curr_symbol})."
+                        ),
+                    })
+                elif _v_step in ("TP1_DONE", "TP2_DONE"):
+                    alerts_list.append({
+                        "level": "INFO",
+                        "title": f"FREE RIDE ACTIF : {sym} ({exch}) 🛡️",
+                        "desc": (
+                            f"TP1 déjà validé. Solde en roue libre sous Stop-Loss"
+                            f" ({sl:.4f} {curr_symbol})."
                         ),
                     })
                 elif tp1 > 0 and current_price >= tp1:
@@ -2297,18 +2312,17 @@ elif active_view == "🔔 Centre d'Alertes":
             )
 
 # ==========================================
-# ONGLET 4 : ASSISTANT IA PRO (SSOT EXTERNALISÉ v3.5+)
+# ONGLET 4 : ASSISTANT IA PRO (SSOT EXTERNALISÉ)
 # ==========================================
 elif active_view == "🤖 Assistant IA Pro":
     with st.expander("📖 Guide de l'Assistant IA Conversationnel (Architecture SSOT & Benchmark BTC)"):
         st.markdown("""
             Votre stratège crypto personnel en direct :
             * **Prompts Rapides :** Lancez des analyses complexes en un clic sans rien saisir.
-            * **Benchmark BTC Intégré :** Gemini analyse désormais la surperformance réelle (Alpha) de vos positions spéculatives vs BTC.
-            * **Confluence & Tickets d'Ordres (v3.7) :** Recommandations assorties d'un Score de Conviction (1 à 5 ⭐) et de fiches d'ordres pré-mâchées.
-            * **Gouvernance CORE 1-Click (v3.9) :** Détection automatique des qualifications de thèses (`core_proposals`) et bouton d'application directe en BDD.
-            * **Chat Libre :** Posez n'importe quelle question sur vos positions et votre gestion du risque.
-            """)
+            * **Benchmark BTC Intégré :** Gemini analyse la surperformance réelle (Alpha) de vos positions spéculatives vs BTC, en tenant compte des TP1 déjà validés (`TP1_DONE` / Free Ride).
+            * **Confluence & Tickets d'Ordres :** Recommandations assorties d'un Score de Conviction (1 à 5 ⭐) et de fiches d'ordres Swing 1–30j.
+            * **Gouvernance CORE 1-Click :** Détection automatique des qualifications de thèses (`core_proposals`) et bouton d'application directe en BDD.
+        """)
 
     st.subheader("🤖 Assistant IA & Stratège Crypto (Propulsé par Gemini & Prompts SSOT)")
     st.markdown(
@@ -2370,6 +2384,43 @@ elif active_view == "🤖 Assistant IA Pro":
         else f"DONNÉES DU MARCHÉ ET CONTEXTE MACRO :\n- Statut Circuit Breaker : {'🚨 DEFENSIVE MODE' if is_crash else '✅ NORMAL'} (Var BTC 24h : {crash_pct:+.2f}%)\n- Indice Fear & Greed : {fng_data['value']}/100 ({fng_data['classification']})"
     )
 
+    def build_live_positions_json_for_ai(pos_rows):
+        items = []
+        for p in (pos_rows or []):
+            _sym, _exch = p[1], p[2]
+            _entry = float(p[3] or 0.0)
+            _amt = float(p[4] or 0.0)
+            _tp1 = float(p[5]) if len(p) > 5 and p[5] else 0.0
+            _tp2 = float(p[6]) if len(p) > 6 and p[6] else 0.0
+            _sl = float(p[7]) if len(p) > 7 and p[7] else 0.0
+            _step = p[9] if len(p) > 9 and p[9] else "ENTRY"
+            _days = compute_holding_days(p[10] if len(p) > 10 else None)
+            _btc_e = float(p[12]) if (len(p) > 12 and p[12] and float(p[12]) > 0) else btc_live_eur
+            _lp = fetch_live_price(_sym, _exch) or _entry
+            _val = ((_amt / _entry) * _lp) if _entry > 0 else _amt
+            _pnl_p = (((_lp - _entry) / _entry) * 100.0) if _entry > 0 else 0.0
+            _btc_p = (((btc_live_eur - _btc_e) / _btc_e) * 100.0) if _btc_e > 0 else 0.0
+            is_free_ride = (_step in ("TP1_DONE", "TP2_DONE")) or (_sl >= _entry and _entry > 0)
+            items.append({
+                "Symbole": _sym,
+                "Exchange": _exch,
+                "Valeur_Actuelle_Marché_EUR": round(_val, 2),
+                "Montant_Investi_Initial_EUR": round(_amt, 2),
+                "Prix_Entree": round(_entry, 4),
+                "Prix_Actuel_Live": round(_lp, 4),
+                "PnL_Pct": round(_pnl_p, 2),
+                "Alpha_vs_BTC_Pct": round(_pnl_p - _btc_p, 2),
+                "Jours_Detention": _days,
+                "Etape_Suivi_BDD": (
+                    "TP1_DONE (FREE RIDE ACTIF — NE PAS RECOMMANDER UNE NOUVELLE VENTE DE 50%)"
+                    if is_free_ride else "ENTRY"
+                ),
+                "TP1": round(_tp1, 4),
+                "TP2": round(_tp2 if _tp2 > 0 else _entry * 1.50, 4),
+                "Stop_Loss": round(_sl, 4),
+            })
+        return json.dumps(items, indent=2, ensure_ascii=False)
+
     with col_p1:
         _api_b0 = st.button("📰 Rapport & Évaluation Spéculative", width="stretch")
         _web_b0 = st.button("📋 Prompt Web : Spéculatif (0 $)", width="stretch", key="cr_web_p1")
@@ -2390,36 +2441,8 @@ elif active_view == "🤖 Assistant IA Pro":
                 tech_micro_block = build_market_tech_micro_context(
                     open_pos=open_pos, balances=all_balances, dynamic_symbols=dyn_symbols_ai
                 )
-                from crypto_speculative_advisor import (
-                    calculate_unfied_crypto_categories,
-                )
-
                 cats = calculate_unfied_crypto_categories()
-
-                live_positions_for_ai = []
-                for p in (open_pos or []):
-                    _sym, _exch = p[1], p[2]
-                    _entry = float(p[3] or 0.0)
-                    _amt = float(p[4] or 0.0)
-                    _tp1 = float(p[5] or 0.0) if len(p) > 5 and p[5] else 0.0
-                    _sl = float(p[7] or 0.0) if len(p) > 7 and p[7] else 0.0
-                    _btc_e = float(p[12]) if (len(p) > 12 and p[12] and float(p[12]) > 0) else btc_live_eur
-                    _lp = fetch_live_price(_sym, _exch) or _entry
-                    _val = ((_amt / _entry) * _lp) if _entry > 0 else _amt
-                    _pnl_p = (((_lp - _entry) / _entry) * 100.0) if _entry > 0 else 0.0
-                    _btc_p = (((btc_live_eur - _btc_e) / _btc_e) * 100.0) if _btc_e > 0 else 0.0
-                    live_positions_for_ai.append({
-                        "Symbole": _sym,
-                        "Exchange": _exch,
-                        "Valeur_Actuelle_Marché_EUR": round(_val, 2),
-                        "Montant_Investi_Initial_EUR": round(_amt, 2),
-                        "Prix_Entree": round(_entry, 4),
-                        "Prix_Actuel_Live": round(_lp, 4),
-                        "PnL_Pct": round(_pnl_p, 2),
-                        "Alpha_vs_BTC_Pct": round(_pnl_p - _btc_p, 2),
-                        "TP1": round(_tp1, 4),
-                        "Stop_Loss": round(_sl, 4),
-                    })
+                live_pos_json_str = build_live_positions_json_for_ai(open_pos)
 
                 fiat_real_eur, stables_real_eur, total_liquidites_dispo = (
                     compute_ai_liquidities(
@@ -2445,7 +2468,7 @@ VENTILATION GLOBALE DU PORTEFEUILLE (VALEURS MARCHANDE TEMPS RÉEL) :
 - Capital Total Crypto : {cats['total_crypto']:,.2f} €
 - Majeures (BTC/ETH) : {cats['btc_eth']:,.2f} € ({cats['btc_eth_pct']:.1f}%) [Cible : 55%]
 - Poche Core : {cats['core']:,.2f} € ({cats['core_pct']:.1f}%) [Cible : 22%]
-- Spéculatif (Moonbag BDD) : {cats['speculative']:,.2f} € ({cats['speculative_pct']:.1f}%) [Cible : 10% / Max : 12%]
+- Spéculatif (Swing 1–30j BDD) : {cats['speculative']:,.2f} € ({cats['speculative_pct']:.1f}%) [Cible : 10% / Max : 12%]
 - Solde Fiat Réel sur Exchanges (EUR/USD) : {fiat_real_eur:,.2f} €
 - Solde Stablecoins sur Exchanges (USDT/USDC) : {stables_real_eur:,.2f} €
 - TOTAL LIQUIDITÉS MOBILISABLES : {total_liquidites_dispo:,.2f} €
@@ -2453,8 +2476,8 @@ VENTILATION GLOBALE DU PORTEFEUILLE (VALEURS MARCHANDE TEMPS RÉEL) :
 ACTIFS DÉTENUS EN POCHE CORE ET MAJEURES (FILTRE ANTI-DOUBLON IMPÉRATIF) :
 {core_majors_str}
 
-POSITIONS SPÉCULATIVES ACTIVES (BDD AVEC ALPHA VS BTC) :
-{json.dumps(live_positions_for_ai, indent=2, ensure_ascii=False)}
+POSITIONS SPÉCULATIVES ACTIVES (BDD AVEC ALPHA VS BTC & ÉTAPE TP1) :
+{live_pos_json_str}
 
 {macro_prompt_block}
 
@@ -2472,10 +2495,6 @@ VIVIER DYNAMIQUE DU MARCHÉ ISSU DU SCREENER (TOP 15 LIQUIDES FILTRÉS HORS PORT
                 tech_micro_block = build_market_tech_micro_context(
                     open_pos=open_pos, balances=all_balances
                 )
-                from crypto_speculative_advisor import (
-                    calculate_unfied_crypto_categories,
-                )
-
                 cats = calculate_unfied_crypto_categories()
                 system_rules = get_system_prompt("risk_manager")
 
@@ -2504,13 +2523,14 @@ VIVIER DYNAMIQUE DU MARCHÉ ISSU DU SCREENER (TOP 15 LIQUIDES FILTRÉS HORS PORT
                         tp1 = float(p[5]) if len(p) > 5 and p[5] else 0.0
                         sl = float(p[7]) if len(p) > 7 and p[7] else 0.0
                         step = p[9] if len(p) > 9 and p[9] else "ENTRY"
+                        days_open = compute_holding_days(p[10] if len(p) > 10 else None)
                         btc_e = float(p[12]) if (len(p) > 12 and p[12] and float(p[12]) > 0) else btc_live_eur
 
                         lp = fetch_live_price(sym, exch) or entry
                         qty = (amt / entry) if entry > 0 else 0.0
                         curr_val = qty * lp
                         pnl_pct = ((lp - entry) / entry) * 100.0 if entry > 0 else 0.0
-                        
+
                         btc_pnl_pct = (((btc_live_eur - btc_e) / btc_e) * 100.0) if btc_e > 0 else 0.0
                         alpha_btc_pct = pnl_pct - btc_pnl_pct
 
@@ -2527,6 +2547,7 @@ VIVIER DYNAMIQUE DU MARCHÉ ISSU DU SCREENER (TOP 15 LIQUIDES FILTRÉS HORS PORT
                             "id": p_id,
                             "symbole": sym,
                             "exchange": exch,
+                            "jours_detention": days_open,
                             "prix_entree_eur": round(entry, 4),
                             "prix_actuel_eur": round(lp, 4),
                             "valeur_actuelle_eur": round(curr_val, 2),
@@ -2561,7 +2582,7 @@ VENTILATION GLOBALE DU PORTEFEUILLE TEMPS RÉEL (SOURCES DIRECTES EXCHANGES) :
 - Capital Total Crypto : {cats['total_crypto']:,.2f} €
 - Majeures (BTC/ETH) : {cats['btc_eth']:,.2f} € ({cats['btc_eth_pct']:.1f}%) [Cible : 55%]
 - Poche Core : {cats['core']:,.2f} € ({cats['core_pct']:.1f}%) [Cible : 22%]
-- Spéculatif (Moonbag BDD) : {cats['speculative']:,.2f} € ({cats['speculative_pct']:.1f}%) [Cible : 10% / Max : 12%]
+- Spéculatif (Swing 1–30j BDD) : {cats['speculative']:,.2f} € ({cats['speculative_pct']:.1f}%) [Cible : 10% / Max : 12%]
 - Liquidités Cash (Fiat + Stables) : {total_liquidites_dispo:,.2f} € (Fiat: {fiat_real_eur:,.2f} €, Stables: {stables_real_eur:,.2f} €) [Cible : 13%]
 
 ACTIFS DÉTENUS EN POCHE CORE ET MAJEURES (FILTRE ANTI-DOUBLON IMPÉRATIF) :
@@ -2599,12 +2620,8 @@ Indique à l'utilisateur que son portefeuille spéculatif est totalement liquide
                 tech_micro_block = build_market_tech_micro_context(
                     open_pos=open_pos, balances=all_balances
                 )
-                from crypto_speculative_advisor import (
-                    calculate_unfied_crypto_categories,
-                )
-
                 cats = calculate_unfied_crypto_categories()
-                
+
                 system_rules = get_system_prompt("macro_arbitrage")
                 if not system_rules or "RÔLE" not in system_rules:
                     system_rules = get_system_prompt("advisor_speculative")
@@ -2618,6 +2635,7 @@ Indique à l'utilisateur que son portefeuille spéculatif est totalement liquide
                 )
 
                 core_majors_str = get_formatted_core_and_majors_breakdown(all_balances, eur_usd_rate, open_pos=open_pos)
+                live_pos_json_str = build_live_positions_json_for_ai(open_pos)
 
                 target_majors = cats["total_crypto"] * 0.55
                 target_core = cats["total_crypto"] * 0.22
@@ -2644,13 +2662,13 @@ DONNÉES PORTEFEUILLE & ÉCARTS AUX CIBLES TEMPS RÉEL :
 1. MAJEURES (BTC/ETH) : {cats['btc_eth']:,.2f} € ({cats['btc_eth_pct']:.1f}%) | Cible 55.0% ({target_majors:,.2f} €) ➔ ÉCART : {delta_majors:+,.2f} €
 2. POCHE CORE : {cats['core']:,.2f} € ({cats['core_pct']:.1f}%) | Cible 22.0% ({target_core:,.2f} €) ➔ ÉCART : {delta_core:+,.2f} €
 3. POCHE SPÉCULATIVE : {cats['speculative']:,.2f} € ({cats['speculative_pct']:.1f}%) | Cible 10.0% ({target_spec:,.2f} €) ➔ ÉCART : {delta_spec:+,.2f} €
-4. CASH & STABLECOINS : {total_liquidites_dispo:,.2f} € ({ (total_liquidites_dispo/cats['total_crypto']*100) if cats['total_crypto']>0 else 0:.1f}%) | Cible 13.0% ({target_cash:,.2f} €) ➔ ÉCART : {delta_cash:+,.2f} €
+4. CASH & STABLECOINS : {total_liquidites_dispo:,.2f} € ({(total_liquidites_dispo/cats['total_crypto']*100) if cats['total_crypto']>0 else 0:.1f}%) | Cible 13.0% ({target_cash:,.2f} €) ➔ ÉCART : {delta_cash:+,.2f} €
 
 DÉTAIL COMPLET DES ACTIFS DÉTENUS (POCHE CORE & MAJEURES À AUDITER) :
 {core_majors_str}
 
 POSITIONS SPÉCULATIVES ACTIVES EN BDD :
-{open_pos}
+{live_pos_json_str}
 
 {macro_prompt_block}
 
@@ -2659,12 +2677,11 @@ POSITIONS SPÉCULATIVES ACTIVES EN BDD :
 
     st.markdown("---")
 
-
-    for _idx_w, (_w_flag, _w_title) in enumerate([
-        (locals().get("_web_b0", False), "Audit Spéculatif & Opportunités Moonbag"),
+    for _w_flag, _w_title in [
+        (locals().get("_web_b0", False), "Audit Spéculatif & Opportunités Swing 1–30j"),
         (locals().get("_web_b1", False), "Audit Protection Stop-Loss & Risque"),
         (locals().get("_web_b2", False), "Arbitrages & Rééquilibrage Macro CORE"),
-    ]):
+    ]:
         if _w_flag and preset_context and preset_prompt:
             st.session_state["cr_web_prompt_title"] = _w_title
             st.session_state["cr_web_prompt_body"] = (
@@ -2717,6 +2734,10 @@ POSITIONS SPÉCULATIVES ACTIVES EN BDD :
                             _sym_d.get("status", "ACTIVE"),
                             _sym_d.get("notes", ""),
                         )
+                    st.cache_data.clear()
+                    send_telegram_notify(
+                        f"🏷️ *THÈSES CORE MISES À JOUR (IMPORT WEB)*\n• {len(_cprops)} actif(s) qualifié(s) en BDD."
+                    )
                     st.success(f"✅ {len(_cprops)} qualification(s) CORE enregistrée(s) en BDD !")
                 else:
                     st.error("Format JSON `core_proposals` non reconnu.")
@@ -2745,7 +2766,7 @@ POSITIONS SPÉCULATIVES ACTIVES EN BDD :
                         notes = p_data.get("notes", "")
                         badge = "🟢" if status == "ACTIVE" else ("🟡" if status == "WATCHLIST_TRIM" else "🔴")
                         col.caption(f"{badge} **{p_sym}** : `{status}`\n*{notes}*")
-                    
+
                     apply_key = f"btn_apply_core_proposals_history_{msg_idx}"
                     if st.button("✨ Appliquer ces qualifications CORE en BDD (1-Click)", type="primary", key=apply_key):
                         for p_sym, p_data in proposals.items():
@@ -2754,6 +2775,7 @@ POSITIONS SPÉCULATIVES ACTIVES EN BDD :
                                 thesis_status=p_data.get("status", "ACTIVE"),
                                 notes=p_data.get("notes", "")
                             )
+                        st.cache_data.clear()
                         send_telegram_notify(
                             f"🏷️ *THÈSES CORE MISES À JOUR (1-CLICK IA)*\n• {len(proposals)} actif(s) qualifié(s) automatiquement en BDD."
                         )
@@ -2776,12 +2798,7 @@ POSITIONS SPÉCULATIVES ACTIVES EN BDD :
 
         if not preset_context:
             current_positions = get_cached_open_positions()
-            current_cash = get_cached_verified_cash()
             current_balances = get_cached_crypto_balances()
-
-            from crypto_speculative_advisor import (
-                calculate_unfied_crypto_categories,
-            )
             cats = calculate_unfied_crypto_categories()
 
             fiat_real_eur, stables_real_eur, total_liquidites_dispo = (
@@ -2797,6 +2814,7 @@ POSITIONS SPÉCULATIVES ACTIVES EN BDD :
             tech_micro_block = build_market_tech_micro_context(
                 open_pos=current_positions, balances=current_balances
             )
+            live_pos_json_str = build_live_positions_json_for_ai(current_positions)
 
             preset_context = f"""{system_rules}
 
@@ -2806,7 +2824,7 @@ DONNÉES DU PORTEFEUILLE ACTUEL (TEMPS RÉEL) :
 - Capital Total Crypto : {cats['total_crypto']:,.2f} €
 - Majeures (BTC/ETH) : {cats['btc_eth']:,.2f} € ({cats['btc_eth_pct']:.1f}%) [Cible : 55%]
 - Poche Core : {cats['core']:,.2f} € ({cats['core_pct']:.1f}%) [Cible : 22%]
-- Spéculatif (Moonbag BDD) : {cats['speculative']:,.2f} € ({cats['speculative_pct']:.1f}%) [Cible : 10%]
+- Spéculatif (Swing 1–30j BDD) : {cats['speculative']:,.2f} € ({cats['speculative_pct']:.1f}%) [Cible : 10%]
 - Solde Fiat Réel sur Exchanges (EUR/USD) : {fiat_real_eur:,.2f} €
 - Solde Stablecoins sur Exchanges (USDT/USDC) : {stables_real_eur:,.2f} €
 - TOTAL LIQUIDITÉS MOBILISABLES : {total_liquidites_dispo:,.2f} €
@@ -2814,7 +2832,8 @@ DONNÉES DU PORTEFEUILLE ACTUEL (TEMPS RÉEL) :
 ACTIFS DÉTENUS EN POCHE CORE ET MAJEURES (FILTRE ANTI-DOUBLON IMPÉRATIF) :
 {core_majors_str}
 
-- Positions ouvertes en BDD : {current_positions}
+POSITIONS OUVERTES EN BDD :
+{live_pos_json_str}
 - Devise active : {curr_label}
 
 {macro_prompt_block}
@@ -2844,7 +2863,7 @@ ACTIFS DÉTENUS EN POCHE CORE ET MAJEURES (FILTRE ANTI-DOUBLON IMPÉRATIF) :
                             notes = p_data.get("notes", "")
                             badge = "🟢" if status == "ACTIVE" else ("🟡" if status == "WATCHLIST_TRIM" else "🔴")
                             col.caption(f"{badge} **{p_sym}** : `{status}`\n*{notes}*")
-                        
+
                         apply_key_live = f"btn_apply_core_proposals_live_{len(st.session_state.messages)}"
                         if st.button("✨ Appliquer ces qualifications CORE en BDD (1-Click)", type="primary", key=apply_key_live):
                             for p_sym, p_data in proposals.items():
@@ -2865,8 +2884,7 @@ ACTIFS DÉTENUS EN POCHE CORE ET MAJEURES (FILTRE ANTI-DOUBLON IMPÉRATIF) :
                     )
 
                 except Exception as e:
-                    error_msg = f"⚠️ Impossible d'obtenir une réponse de Gemini : {e}"
-                    st.error(error_msg)
+                    st.error(f"⚠️ Impossible d'obtenir une réponse de Gemini : {e}")
 
 # ==========================================
 # ONGLET 5 : ADMINISTRATION & MONITORING
@@ -2875,17 +2893,14 @@ elif active_view == "🛠️ Administration & Monitoring":
     with st.expander("📖 Guide du Monitoring Technique & de l'Administration"):
         st.markdown("""
             Surveillez l'état de santé de vos connecteurs et administrez votre cockpit :
-            * **Découverte Dynamique :** Supervision et re-scan forcé du vivier de marché (v4.0.0).
+            * **Découverte Dynamique :** Supervision et re-scan forcé du vivier de marché.
             * **Connecteurs API :** Vérification de la disponibilité des exchanges.
             * **Configuration Gemini SSOT :** Ajustez dynamiquement la priorité des modèles, timeouts et retries.
             * **Administration Prompts SSOT :** Éditez et restaurez les prompts Markdown (`.md`) d'expertise IA.
             * **Journaux Système (Logs) :** Visualisez les derniers événements des services en arrière-plan.
-            """)
+        """)
 
-    # =========================================================================
-    # 🔍 SECTION v4.0.0 : PILOTAGE DU MOTEUR DE DÉCOUVERTE DYNAMIQUE
-    # =========================================================================
-    st.subheader("🔍 Moteur de Découverte Dynamique du Marché (v4.0.0)")
+    st.subheader("🔍 Moteur de Découverte Dynamique du Marché (v4.1.0)")
     st.markdown(
         "Supervisez et forcez en temps réel le scan des opportunités liquides d'OKX/Kraken. "
         "Le vivier dynamique filtre automatiquement vos Majeures, votre poche CORE et vos positions ouvertes."
@@ -3002,7 +3017,6 @@ elif active_view == "🛠️ Administration & Monitoring":
             else:
                 st.error("❌ Erreur lors de la sauvegarde de la configuration.")
 
-    # --- ADMINISTRATION & ÉDITION DYNAMIQUE DES PROMPTS SSOT (.md) ---
     st.markdown("---")
     st.subheader("📜 Administration & Édition des Prompts System SSOT (.md)")
     st.markdown(
@@ -3018,10 +3032,10 @@ elif active_view == "🛠️ Administration & Monitoring":
             available_prompts.append("macro_arbitrage")
 
         prompt_descriptions = {
-            "advisor_speculative": "🎯 Rapport Spéculatif (19h) — Découverte Dynamique Marché & Confluence (v4.0.0)",
+            "advisor_speculative": "🎯 Rapport Spéculatif — Découverte Dynamique Marché & Confluence Swing 1–30j",
             "auto_tpsl": "🤖 Moteur de recalibrage automatique TP/SL (Cron 8h & Manuel)",
             "flash_advice": "⚡ Conseil Flash IA & Alertes Telegram (Sentinelle 24/7)",
-            "macro_arbitrage": "⚖️ Stratégie Macro, Boussole de Flux & Thèses CORE 1-Click (v3.9.1)",
+            "macro_arbitrage": "⚖️ Stratégie Macro, Boussole de Flux & Thèses CORE 1-Click",
             "project_rules": "⚙️ Règles fondamentales du projet, arbitrages & Cash-Neutral strict",
             "risk_manager": "🛡️ Audit de sécurité, vérification des Stop-Loss et de l'exposition",
         }
