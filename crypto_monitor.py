@@ -494,12 +494,12 @@ def monitor_positions():
                     tp1_price,
                 )
                 msg = (
-                    "🚀 *ALERTE MOONBAG : TP1 ATTEINT !*\n\n"
-                    f"Le token *{symbol}* ({exchange}) a fait x2 !\n"
+                    "🚀 *🎯 ALERTE SWING : TP1 ATTEINT !*\n\n"
+                    f"Le token *{symbol}* ({exchange}) a atteint son premier objectif Swing (+22 %) !\n"
                     f"• Prix d'entrée : {price_entry:.4f} €\n"
                     f"• Prix actuel : *{current_price:.4f} €* ({pnl_pct:+.2f}%)\n"
                     f"• Alpha vs BTC : {alpha_vs_btc_pct:+.2f}%\n"
-                    f"• Objectif TP1 (x2) : {tp1_price:.4f} €\n\n"
+                    f"• Objectif TP1 (Swing) : {tp1_price:.4f} €\n\n"
                     f"🤖 *CONSEIL TACTIQUE IA* :\n{ai_advice}"
                 )
                 send_alert_telegram(msg, rec_id)
@@ -519,12 +519,12 @@ def monitor_positions():
                     tp2_price,
                 )
                 msg = (
-                    "🎯 *ALERTE MOONBAG : TP2 ATTEINT !*\n\n"
+                    "🎯 *🚀 ALERTE SWING : TP2 ATTEINT !*\n\n"
                     f"Le token *{symbol}* ({exchange}) a atteint l'objectif x4 !\n"
                     f"• Prix d'entrée : {price_entry:.4f} €\n"
                     f"• Prix actuel : *{current_price:.4f} €* ({pnl_pct:+.2f}%)\n"
                     f"• Alpha vs BTC : {alpha_vs_btc_pct:+.2f}%\n"
-                    f"• Objectif TP2 (x4) : {tp2_price:.4f} €\n\n"
+                    f"• Objectif TP2 (Extension) : {tp2_price:.4f} €\n\n"
                     f"🤖 *CONSEIL TACTIQUE IA* :\n{ai_advice}"
                 )
                 send_alert_telegram(msg, rec_id)
