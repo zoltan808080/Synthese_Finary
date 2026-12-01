@@ -1,30 +1,28 @@
 #!/usr/bin/env python3
 """
-Cockpit Patrimonial Actions, ETF & Épargne Salariale — Streamlit App v2.0.0
-Évolutions v2.0.0 :
-- Centre d'Alertes & Réconciliation Finary <-> BDD (détection auto nouveaux achats spéculatifs + onboarding 1-Click, écarts volume, lignes fantômes)
-- Notifications Telegram temps réel sur chaque action (Onboarding, Clôture FIFO, Break-Even, Modification paliers, Prompts SSOT)
-- Découverte Dynamique du Marché séparée (Vivier Spéculatif 'Actions Chocs' vs Vivier CORE ETF/Blue Chips) avec re-scan forcé
-- Déclencheur manuel du recalibrage Auto TP/SL IA (equity_auto_tpsl.py)
-- Guides de lecture 100 % dédiés Bourse, ETF, CTO & Épargne Salariale
+Cockpit Patrimonial Actions, ETF & Épargne Salariale — Streamlit App v2.1.0
+Évolutions v2.1.0 :
+- Alignement doctrine Swing Trading 1-30j (TP1 +22%, TP2 +50%, SL -8%/-15%, Time-Stop 21j)
+- Correction édition TP2, affichage Jours de détention & statut TP1_DONE / Free Ride
+- Invalidation immédiate des caches lors de l'onboarding ou du reclassement (Onglet 4)
+- Synchronisation automatique des tickers Yahoo vers speculative_equities (Onglet 6)
+- Clarification du Flux d'Épargne Projeté fin de mois vs Poudre Sèche disponible
 """
 
 import json
 import os
 import re
 import subprocess
+from datetime import datetime
 import requests
 import streamlit as st
 from dotenv import load_dotenv
-
-
-
 
 _ENV_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")
 load_dotenv(_ENV_PATH, override=True)
 
 st.set_page_config(
-    page_title="Cockpit Actions, ETF & Patrimoine (v2.0)",
+    page_title="Cockpit Actions, ETF & Patrimoine (v2.1)",
     page_icon="🏛️",
     layout="wide",
 )
@@ -114,11 +112,7 @@ try:
 except ImportError:
     AUTO_TPSL_AVAILABLE = False
 
-from gemini_manager import (
-    call_gemini_with_fallback,
-    load_gemini_config,
-    save_gemini_config,
-)
+from gemini_manager import call_gemini_with_fallback
 
 try:
     from prompt_loader import (
@@ -131,7 +125,6 @@ try:
     PROMPT_LOADER_AVAILABLE = True
 except ImportError:
     PROMPT_LOADER_AVAILABLE = False
-
 
 
 st.markdown(
@@ -172,37 +165,21 @@ def send_telegram_notify(text):
         pass
 
 
-def check_password():
-    expected_password = os.getenv("STREAMLIT_PASSWORD", "MonMotDePasseSecret123")
-
-    def password_entered():
-        if "eq_password" in st.session_state:
-            if st.session_state["eq_password"] == expected_password:
-                st.session_state["eq_password_correct"] = True
-                del st.session_state["eq_password"]
-            else:
-                st.session_state["eq_password_correct"] = False
-
-    if "eq_password_correct" not in st.session_state:
-        st.text_input(
-            "🔒 Veuillez saisir le mot de passe pour accéder au Cockpit Actions :",
-            type="password",
-            on_change=password_entered,
-            key="eq_password",
-        )
-        return False
-    elif not st.session_state["eq_password_correct"]:
-        st.text_input(
-            "🔒 Veuillez saisir le mot de passe pour accéder au Cockpit Actions :",
-            type="password",
-            on_change=password_entered,
-            key="eq_password",
-        )
-        st.error("😕 Mot de passe incorrect.")
-        return False
-    return True
-
-
+def compute_holding_days(taken_at_val) -> int:
+    """Calcule le nombre de jours écoulés depuis l'ouverture de la position."""
+    if not taken_at_val:
+        return 0
+    try:
+        s = str(taken_at_val).strip().split(".")[0]
+        for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d"):
+            try:
+                dt = datetime.strptime(s, fmt)
+                return max(0, (datetime.now() - dt).days)
+            except ValueError:
+                continue
+    except Exception:
+        pass
+    return 0
 
 
 init_equity_db()
@@ -328,9 +305,9 @@ def extract_equity_proposals_from_text(text: str):
 # ==============================================================================
 # HEADER & SIDEBAR
 # ==============================================================================
-st.title("🏛️ Cockpit Actions, ETF & Patrimoine — Dashboard Analytics (v2.0.0)")
+st.title("🏛️ Cockpit Actions, ETF & Patrimoine — Dashboard Analytics (v2.1.0)")
 st.markdown(
-    "*Pilotage par Poches (Socle Salarial LT / Cœur Indiciel MT / Spéculatif 'Actions Chocs' CT), Découverte Dynamique, Réconciliation Finary, Alertes Telegram & IA SSOT*"
+    "*Pilotage par Poches (Socle Salarial LT / Cœur Indiciel MT / Spéculatif Swing 1–30j), Découverte Dynamique, Réconciliation Finary, Alertes Telegram & IA SSOT*"
 )
 st.markdown("---")
 
@@ -383,6 +360,7 @@ for line in finary_lines:
         new_finary_lines.append({**line, "auto_bucket": auto_bucket})
 
 if new_finary_lines:
+    get_cached_all_classifications.clear()
     classifications = get_cached_all_classifications()
     class_map = {c["asset_key"]: c for c in classifications}
 
@@ -507,7 +485,7 @@ if _eq_selected == _EQ_NAV_LABELS[0]:
             * **Boussole Macro Bourse :** Croisement en direct de l'indice de volatilité **VIX**, du **Taux 10 ans US (`^TNX`)** et de la tendance du **MSCI World (`CW8.PA`)** par rapport à sa moyenne mobile 200 jours (SMA 200).
             * **1. Socle Salarial & Retraite (`LT_SALARIAL`) :** PEG EDF, PERCO et PERO. Enveloppe sanctuarisée dédiée à la capture de l'abondement employeur et à l'horizon retraite.
             * **2. Cœur Indiciel & Fonds (`MT_CORE_ETF`) :** ETF mondiaux/régionaux (CTO BoursoBank & LCL), ETC Or Physique et fonds Mon Petit Placement. Soumis à une **Vigie de surconcentration à 35 % max** par ligne.
-            * **3. Poche Spéculative 'Actions Chocs' (`CT_SPECULATIVE`) :** Titres vifs tactiques plafonnés à **6 % max** du portefeuille global, suivis avec PRU, TP1 et Stop-Loss.
+            * **3. Poche Spéculative 'Actions Chocs' (`CT_SPECULATIVE`) :** Titres vifs tactiques Swing 1–30j plafonnés à **6 % max** du portefeuille global, suivis avec PRU, TP1 (+22%), TP2 (+50%) et Stop-Loss.
             * **4. Poudre Sèche Bourse :** Espèces courtage (CTO LCL `0985W` + BoursoBank) + surplus du Livret A au-delà du matelas de sécurité sanctuarisé (**13 500 €**).
         """)
 
@@ -564,7 +542,7 @@ if _eq_selected == _EQ_NAV_LABELS[0]:
     m1.metric("Indice VIX (Volatilité)", f"{vix:.2f}", delta="Calme < 20" if vix < 20 else "Tension > 20", delta_color="normal" if vix < 20 else "inverse")
     m2.metric("Taux 10 Ans US (^TNX)", f"{tnx:.2f} %", delta="Référence Taux", delta_color="off")
     m3.metric("MSCI World (CW8.PA)", f"{cw8_live_price:.2f} €", delta=f"{cw8_24h_pct:+.2f}% (24h) | {macro_compass.get('cw8_dist_sma200_pct', 0.0):+.1f}% vs SMA200")
-    m4.metric("Cash-Flow Net du Mois", f"{sal_data['net_free_cash_flow_month']:+,.2f} €", delta="Salaire + Passif - Prêt RP")
+    m4.metric("Flux Épargne Projeté (Fin Mois)", f"{sal_data['net_free_cash_flow_month']:+,.2f} €", delta="Prévisionnel après paie/loyer", delta_color="off")
     m5.metric("Taux d'Indépendance", f"{sal_data['independence_ratio']:.1f} %", delta=f"Rente : {div_metrics['monthly_passive_income']:,.0f} €/mois")
 
     st.markdown("")
@@ -594,7 +572,7 @@ if _eq_selected == _EQ_NAV_LABELS[0]:
         st.markdown("##### 📌 Gouvernance & Équilibre Doctrinal")
         st.write(f"• **Socle Retraite & Salarial (LT) :** **{val_lt_salarial:,.2f} €** ({pct_lt:.1f}%) — *Intouchable, captation abondement EDF.*")
         st.write(f"• **Cœur Indiciel & Fonds (MT/LT) :** **{val_mt_core:,.2f} €** ({pct_mt:.1f}%) — *Moteur de capitalisation diversifié.*")
-        st.write(f"• **Poche Spéculative 'Play' (CT) :** **{val_ct_speculative:,.2f} €** ({pct_ct:.1f}%) — *Enveloppe asymétrique sous TP/SL.*")
+        st.write(f"• **Poche Spéculative 'Play' (CT) :** **{val_ct_speculative:,.2f} €** ({pct_ct:.1f}%) — *Enveloppe Swing 1–30j sous TP/SL.*")
         st.write(f"• **Poudre Sèche Bourse :** **{poudre_seche_bourse:,.2f} €** ({pct_cash:.1f}%) — *Matelas Livret A de {buffer_livret:,.0f} € strictement isolé.*")
         st.info("💡 Les trois graphiques ci-dessous détaillent chaque poche et appliquent la **Vigie 35% Max** sur le Cœur Indiciel.")
 
@@ -655,13 +633,13 @@ if _eq_selected == _EQ_NAV_LABELS[0]:
 # ONGLET 2 : ZOOM POCHE SPÉCULATIVE ('ACTIONS CHOCS / PLAY')
 # ==============================================================================
 elif _eq_selected == _EQ_NAV_LABELS[1]:
-    with st.expander("📖 Guide de lecture — Pilotage de la Poche Spéculative ('Actions Chocs')"):
+    with st.expander("📖 Guide de lecture — Pilotage de la Poche Spéculative ('Actions Chocs' Swing 1–30j)"):
         st.markdown("""
             Suivi opérationnel des actions vives logées sur votre **CTO LCL (`ORD DE SENANT`)** ou **CTO BoursoBank** :
             * **PRU & Cours Live :** Comparaison entre votre Prix de Revient Unitaire Finary et le cours temps réel Yahoo Finance.
             * **Alpha vs CW8 :** Mesure la surperformance ou sous-performance relative de chaque titre face à l'indice **MSCI World (`CW8.PA`)**.
+            * **Doctrine Swing 1–30j :** Objectifs calibrés sur **TP1 (+22 %)** (allègement 50 % + Break-Even), **TP2 (+50 %)** (trailing stop High-Water Mark) et **Time-Stop à 21–30 jours** si stagnation.
             * **Mode `🤖 Auto IA` vs `👤 Manuel` :** Les positions en mode *Auto IA* ont leurs paliers TP1 et Stop-Loss recalibrés automatiquement par la sentinelle `equity_auto_tpsl.py` (mi-séance Paris 12h30 & ouverture US 18h00) avec **Verrou Ratchet** (le SL ne baisse jamais).
-            * **Break-Even 1-Click :** Remonte instantanément le Stop-Loss au niveau du PRU pour sécuriser un *Free Ride* sans risque de perte en capital.
         """)
 
     st.subheader("🚀 Pilotage de la Poche Spéculative ('Actions Chocs / Play')")
@@ -695,15 +673,20 @@ elif _eq_selected == _EQ_NAV_LABELS[1]:
         pnl_pct = ((curr_val - amt_eur) / amt_eur * 100.0) if amt_eur > 0 else 0.0
         alpha_cw8 = pnl_pct - cw8_24h_pct
         marge_sl = ((live_p - sl) / live_p * 100.0) if (live_p > 0 and sl > 0) else 0.0
+        hold_days = compute_holding_days(taken_at)
 
         if sl > 0 and live_p <= sl:
             statut = "🔴 SL TOUCHÉ"
         elif sl > 0 and live_p <= sl * 1.05:
             statut = "🛑 SL FRÔLÉ"
+        elif step in ("TP1_DONE", "TP2_DONE"):
+            statut = "🛡️ FREE RIDE (TP1 Validé)"
         elif tp1 > 0 and live_p >= tp1:
             statut = "🎯 TP1 ATTEINT"
         elif sl >= entry_p and entry_p > 0:
             statut = "🛡️ FREE RIDE"
+        elif hold_days >= 21 and step == "ENTRY":
+            statut = "⏰ TIME-STOP (≥21j)"
         else:
             statut = "🟢 ACTIF"
 
@@ -713,6 +696,7 @@ elif _eq_selected == _EQ_NAV_LABELS[1]:
             "Action": sym,
             "Ticker": ytick,
             "Compte": acc,
+            "Jours": hold_days,
             "PRU": entry_p,
             "Cours Live": live_p,
             "Investi (€)": amt_eur,
@@ -722,6 +706,7 @@ elif _eq_selected == _EQ_NAV_LABELS[1]:
             "Alpha vs CW8": alpha_cw8,
             "RSI 1D": ym.get("rsi_1d", 50.0),
             "TP1": tp1,
+            "TP2": tp2 if tp2 > 0 else round(entry_p * 1.50, 2),
             "Stop-Loss": sl,
             "Marge SL": marge_sl,
             "Statut": statut,
@@ -749,6 +734,7 @@ elif _eq_selected == _EQ_NAV_LABELS[1]:
             return ""
 
         styler_spec = df_spec.style.map(style_spec_pnl, subset=["PnL (€)", "PnL (%)", "Alpha vs CW8"]).map(color_rsi, subset=["RSI 1D"]).format({
+            "Jours": "{:d}j",
             "PRU": "{:.2f} €",
             "Cours Live": "{:.2f} €",
             "Investi (€)": "{:,.2f} €",
@@ -758,6 +744,7 @@ elif _eq_selected == _EQ_NAV_LABELS[1]:
             "Alpha vs CW8": "{:+.2f}%",
             "RSI 1D": "{:.1f}",
             "TP1": "{:.2f} €",
+            "TP2": "{:.2f} €",
             "Stop-Loss": "{:.2f} €",
             "Marge SL": "{:+.1f}%",
         })
@@ -806,19 +793,19 @@ elif _eq_selected == _EQ_NAV_LABELS[1]:
             if rc1.button("-8% (Serré)", key="eq_sl_8"):
                 st.session_state[sk] = round(base_pru * 0.92, 4)
                 st.rerun()
-            if rc2.button("-12% (Tactique)", key="eq_sl_12"):
+            if rc2.button("-10% (Swing Std)", key="eq_sl_10"):
+                st.session_state[sk] = round(base_pru * 0.90, 4)
+                st.rerun()
+            if rc3.button("-12% (Tactique)", key="eq_sl_12"):
                 st.session_state[sk] = round(base_pru * 0.88, 4)
                 st.rerun()
-            if rc3.button("-15% (Standard)", key="eq_sl_15"):
+            if rc4.button("-15% (Max)", key="eq_sl_15"):
                 st.session_state[sk] = round(base_pru * 0.85, 4)
-                st.rerun()
-            if rc4.button("-20% (Large)", key="eq_sl_20"):
-                st.session_state[sk] = round(base_pru * 0.80, 4)
                 st.rerun()
 
             ec1, ec2, ec3 = st.columns(3)
-            n_tp1 = ec1.number_input("Nouveau TP1 (€)", value=float(r_ed["TP1"]), format="%.2f", key=f"in_eq_tp1_{ed_id}")
-            n_tp2 = ec2.number_input("Nouveau TP2 (€)", value=round(base_pru * 1.22, 2), format="%.2f", key=f"in_eq_tp2_{ed_id}")
+            n_tp1 = ec1.number_input("Nouveau TP1 (+22% Swing) (€)", value=float(r_ed["TP1"]), format="%.2f", key=f"in_eq_tp1_{ed_id}")
+            n_tp2 = ec2.number_input("Nouveau TP2 (+50% Ext.) (€)", value=float(r_ed["TP2"]), format="%.2f", key=f"in_eq_tp2_{ed_id}")
             n_sl = ec3.number_input("Nouveau Stop-Loss (€)", value=st.session_state[sk], format="%.2f", key=f"in_eq_sl_{ed_id}")
             if st.button("💾 Enregistrer Paliers", key="btn_save_eq_lvls"):
                 update_equity_levels(ed_id, n_tp1, n_tp2, n_sl)
@@ -826,7 +813,7 @@ elif _eq_selected == _EQ_NAV_LABELS[1]:
                 if sk in st.session_state:
                     del st.session_state[sk]
                 send_telegram_notify(
-                    f"✏️ *PALIERS ACTIONS MIS À JOUR*\n• **{r_ed['Action']}** (`{r_ed['Ticker']}`)\n• TP1 : **{n_tp1:.2f} €** | Stop-Loss : **{n_sl:.2f} €**"
+                    f"✏️ *PALIERS ACTIONS MIS À JOUR*\n• **{r_ed['Action']}** (`{r_ed['Ticker']}`)\n• TP1 : **{n_tp1:.2f} €** | TP2 : **{n_tp2:.2f} €** | SL : **{n_sl:.2f} €**"
                 )
                 st.success("✅ Paliers mis à jour en base !")
                 st.rerun()
@@ -989,7 +976,7 @@ elif _eq_selected == _EQ_NAV_LABELS[3]:
     with st.expander("📖 Guide de lecture — Centre d'Alertes, Réconciliation & Fiscalité CTO"):
         st.markdown("""
             Vigie automatisée de cohérence comptable et de gestion des risques Bourse :
-            * **Détection Auto des Nouveaux Achats Finary :** Dès qu'un nouvel ordre d'achat exécuté sur votre CTO LCL ou BoursoBank remonte via Finary, le système le détecte ici et vous permet de l'**intégrer en 1 clic** dans votre cockpit Play (avec PRU exact et alerte Telegram).
+            * **Détection Auto des Nouveaux Achats Finary :** Dès qu'un nouvel ordre d'achat exécuté sur votre CTO LCL ou BoursoBank remonte via Finary, le système le détecte ici et vous permet de l'**intégrer en 1 clic** dans votre cockpit Play (avec PRU exact, auto-résolution du ticker Yahoo et alerte Telegram).
             * **Synchronisation des Volumes & Lignes Fantômes :** Détecte les renforts partiels ($\ge 15\ \%$) et les positions vendues à archiver dans le journal FIFO.
             * **Sentinelle Zombies & Tax-Loss Harvesting (PFU 30 %) :** Identifie les actions vives sur CTO accusant une moins-value latente sévère (`≤ -15 %`) et chiffre l'économie d'impôt réalisable en fin d'année fiscale.
         """)
@@ -1039,8 +1026,11 @@ elif _eq_selected == _EQ_NAV_LABELS[3]:
                             isin=disc.get("isin", ""),
                             cw8_price_entry=cw8_live_price,
                         )
+                        get_cached_open_speculative_equities.clear()
+                        get_cached_all_classifications.clear()
+                        get_cached_equity_reconciliation.clear()
                         send_telegram_notify(
-                            f"🚀 *NOUVELLE ACTION INTÉGRÉE AU COCKPIT PLAY*\n• **{d_sym}** sur _{d_acc}_\n• Montant : **{disc['amount_eur']:,.2f} €** (PRU : {disc['price_entry']:.2f} €)\n• Suivi TP/SL et sentinelle activés."
+                            f"🚀 *NOUVELLE ACTION INTÉGRÉE AU COCKPIT PLAY*\n• **{d_sym}** sur _{d_acc}_\n• Montant : **{disc['amount_eur']:,.2f} €** (PRU : {disc['price_entry']:.2f} €)\n• Suivi Swing 1–30j TP/SL activé."
                         )
                         st.success(f"✅ {d_sym} ajouté à votre Poche Spéculative !")
                         st.rerun()
@@ -1058,6 +1048,9 @@ elif _eq_selected == _EQ_NAV_LABELS[3]:
                             yahoo_ticker=disc.get("yahoo_ticker", ""),
                             bucket="MT_CORE_ETF",
                         )
+                        get_cached_all_classifications.clear()
+                        get_cached_open_speculative_equities.clear()
+                        get_cached_equity_reconciliation.clear()
                         send_telegram_notify(f"💎 *ACTION RECLASSÉE EN CŒUR MT/LT*\n• **{d_sym}** transféré hors poche spéculative.")
                         st.success(f"✅ {d_sym} reclassé en Cœur MT/LT !")
                         st.rerun()
@@ -1157,9 +1150,9 @@ elif _eq_selected == _EQ_NAV_LABELS[4]:
     with st.expander("📖 Guide de lecture — Assistant IA Stratège Bourse & Tickets d'Ordres"):
         st.markdown("""
             Votre comité d'investissement IA piloté par vos règles patrimoniales SSOT :
-            * **Recalibrage Auto TP/SL (IA) :** Exécute à la demande le moteur `equity_auto_tpsl.py` pour remonter les Stop-Loss (Verrou Ratchet) et sécuriser les lignes en gain ≥ +25 %.
+            * **Recalibrage Auto TP/SL (IA) :** Exécute à la demande le moteur `equity_auto_tpsl.py` pour remonter les Stop-Loss (Verrou Ratchet) et sécuriser les lignes en gain ≥ +22 %.
             * **Audits Spécialisés en 1 Clic :**
-              1. *Audit Poche Spéculative :* Identifie les prises de profit sur vos actions chocs et les opportunités d'achat du vivier dynamique.
+              1. *Audit Poche Spéculative :* Identifie les prises de profit Swing 1–30j sur vos actions chocs et les opportunités d'achat du vivier dynamique.
               2. *Audit Protection & Tax-Loss CTO :* Vérifie vos Stop-Loss et propose des arbitrages fiscaux (purge de moins-values latentes CTO).
               3. *Arbitrages Macro MT/LT :* Oriente votre flux d'épargne mensuel (salaire + 13e mois + loyer LMNP) vers vos ETF cœur de portefeuille, avec **application 1-Click des thèses en BDD**.
         """)
@@ -1196,9 +1189,17 @@ elif _eq_selected == _EQ_NAV_LABELS[4]:
         if closed_recent else "Aucune clôture récente."
     )
 
-    spec_summary_json = json.dumps(
-        [
-            {
+    spec_summary_items = []
+    for x in enriched_all_lines:
+        if x["bucket"] == "CT_SPECULATIVE":
+            db_r = spec_db_lookup.get((x["name"], x["account"]))
+            step_val = db_r[11] if db_r else "ENTRY"
+            sl_val = (db_r[10] or 0.0) if db_r else 0.0
+            tp1_val = (db_r[8] or 0.0) if db_r else 0.0
+            tp2_val = (db_r[9] or 0.0) if db_r else 0.0
+            days_open = compute_holding_days(db_r[15]) if db_r else 0
+            is_free_ride = (step_val in ["TP1_DONE", "TP2_DONE"]) or (sl_val >= (x["pru_eur"] or 999999))
+            spec_summary_items.append({
                 "Action": x["name"],
                 "Ticker": x["yahoo_ticker"],
                 "Compte": x["account"],
@@ -1206,20 +1207,20 @@ elif _eq_selected == _EQ_NAV_LABELS[4]:
                 "PRU": x["pru_eur"],
                 "Valeur_EUR": x["value_eur"],
                 "PnL_Pct": x["pnl_pct"],
+                "Alpha_vs_CW8_Pct": x["alpha_vs_cw8"],
                 "RSI_1D": x["rsi_1d"],
+                "Jours_Detention": days_open,
                 "Etape_Suivi_BDD": (
                     "TP1_DONE (FREE RIDE ACTIF — NE PAS RECOMMANDER UNE NOUVELLE VENTE DE 50%)"
-                    if (
-                        (spec_db_lookup.get((x["name"], x["account"]), [None]*12)[11] in ["TP1_DONE", "TP2_DONE"])
-                        or ((spec_db_lookup.get((x["name"], x["account"]), [None]*12)[10] or 0.0) >= (x["pru_eur"] or 999999))
-                    )
-                    else "ENTRY"
+                    if is_free_ride else "ENTRY"
                 ),
-                "TP1_EUR": spec_db_lookup.get((x["name"], x["account"]), [None]*12)[8] or 0.0,
-                "SL_EUR": spec_db_lookup.get((x["name"], x["account"]), [None]*12)[10] or 0.0,
-            }
-            for x in enriched_all_lines if x["bucket"] == "CT_SPECULATIVE"
-        ],
+                "TP1_EUR": tp1_val,
+                "TP2_EUR": tp2_val,
+                "SL_EUR": sl_val,
+            })
+
+    spec_summary_json = json.dumps(
+        spec_summary_items,
         indent=2,
         ensure_ascii=False,
     ) + f"\n\nHISTORIQUE DES PRISES DE PROFITS DÉJÀ EXÉCUTÉES (NE PAS RECOMMANDER UNE NOUVELLE VENTE PARTIELLE TP1 SI DÉJÀ EN 'TP1_DONE' / FREE RIDE) :\n{closed_summary_str}"
@@ -1259,19 +1260,19 @@ DONNÉES PATRIMONIALES & MACRO EN TEMPS RÉEL :
 - Ventilation des 4 Poches Actions & Cash Bourse ({total_equity_portfolio:,.2f} €) :
   1. Socle Salarial & Retraite (LT_SALARIAL) : {val_lt_salarial:,.2f} € ({pct_lt:.1f}%)
   2. Cœur Indiciel & Fonds (MT_CORE_ETF) : {val_mt_core:,.2f} € ({pct_mt:.1f}%)
-  3. Poche Spéculative 'Actions Chocs' (CT_SPECULATIVE) : {val_ct_speculative:,.2f} € ({pct_ct:.1f}%) [Cap Strict ≤ 6%]
-  4. Poudre Sèche Bourse : {poudre_seche_bourse:,.2f} € (Espèces Courtage : {brokerage_cash:,.2f} € | Surplus Livret A > {buffer_livret:,.0f} € : {arbitrable_savings:,.2f} €)
+  3. Poche Spéculative 'Actions Chocs' Swing 1–30j (CT_SPECULATIVE) : {val_ct_speculative:,.2f} € ({pct_ct:.1f}%) [Cap Strict ≤ 6%]
+  4. Poudre Sèche Bourse Immédiatement Disponible : {poudre_seche_bourse:,.2f} € (Espèces Courtage : {brokerage_cash:,.2f} € | Surplus Livret A > {buffer_livret:,.0f} € : {arbitrable_savings:,.2f} €)
 - Matelas de Sécurité Sanctuarisé (Livret A LCL) : {buffer_livret:,.2f} € (Intouchable)
-- Capacité d'Épargne & Flux Mensuel :
+- Capacité d'Épargne & Flux Mensuel Projeté (Fin de Mois — après encaissement salaire/prime/loyer, non encore sur compte courant en début de mois) :
   • Salaire Net du Mois : {sal_data['current_month_salary']:,.2f} € {sal_data['detail_label']}
   • Revenus Passifs (LMNP 791 € + Dividendes + Intérêts) : {div_metrics['monthly_passive_income']:,.2f} €/mois (Taux Indépendance : {sal_data['independence_ratio']:.1f}%)
-  • Solde Net Après Mensualité Crédit RP (-{re_data['monthly_loan_payment']:,.2f} €) : {sal_data['net_free_cash_flow_month']:+,.2f} €/mois
+  • Flux Épargne Net Projeté Fin de Mois (après mensualité crédit RP -{re_data['monthly_loan_payment']:,.2f} €) : {sal_data['net_free_cash_flow_month']:+,.2f} €/mois (Tout ticket financé par ce flux doit mentionner : Exécution différée en fin de mois à réception des fonds)
 {dyn_discovery_block}
 """
 
-    _q1 = "Audite ma Poche Spéculative ('Actions Chocs'), identifie les lignes à écrémer ou renforcer sur repli RSI et génère les tickets d'ordres Bourse correspondants."
+    _q1 = "Audite ma Poche Spéculative ('Actions Chocs' Swing 1-30j), identifie les lignes à écrémer ou renforcer sur repli RSI et génère les tickets d'ordres Bourse correspondants."
     _q2 = "Exécute un audit de protection Stop-Loss sur mes actions vives et identifie les opportunités de Tax-Loss Harvesting avant fin d'année."
-    _q3 = "Audite ma Poche Cœur MT/LT (ETF, Mon Petit Placement, Or), évalue l'allocation globale et propose le fléchage optimal de mon excédent mensuel."
+    _q3 = "Audite ma Poche Cœur MT/LT (ETF, Mon Petit Placement, Or), évalue l'allocation globale et propose le fléchage optimal de mon flux d'épargne projeté."
 
     with ai_c1:
         if st.button("🚀 Audit Spéculatif (API)", use_container_width=True):
@@ -1280,7 +1281,7 @@ DONNÉES PATRIMONIALES & MACRO EN TEMPS RÉEL :
             preset_context = f"{sys_p}\n\n{common_wealth_header}\n\nDÉTAIL POCHE SPÉCULATIVE :\n{spec_summary_json}"
         if st.button("📋 Prompt Web : Spéculatif (0 $)", use_container_width=True, key="eq_web_p1"):
             sys_p = get_system_prompt("equity_advisor_speculative") if PROMPT_LOADER_AVAILABLE else ""
-            st.session_state["eq_web_prompt_title"] = "Audit Poche Spéculative ('Actions Chocs')"
+            st.session_state["eq_web_prompt_title"] = "Audit Poche Spéculative ('Actions Chocs' Swing 1-30j)"
             st.session_state["eq_web_prompt_body"] = f"{sys_p}\n\n{common_wealth_header}\n\nDÉTAIL POCHE SPÉCULATIVE :\n{spec_summary_json}\n\n---\n### 🎯 CONSIGNE D'ANALYSE :\n{_q1}"
 
     with ai_c2:
@@ -1405,7 +1406,7 @@ elif _eq_selected == _EQ_NAV_LABELS[5]:
     with st.expander("📖 Guide de lecture — Administration & Gouvernance SSOT"):
         st.markdown("""
             Panneau de contrôle centralisé de votre infrastructure Bourse & Patrimoine :
-            * **Référentiel des 66 Lignes Finary :** Reclassez à tout moment un titre entre **`LT_SALARIAL`**, **`MT_CORE_ETF`** et **`CT_SPECULATIVE`**, ou ajustez son ticker Yahoo Finance (`.PA`, `.DE`, US).
+            * **Référentiel des Lignes Finary :** Reclassez à tout moment un titre entre **`LT_SALARIAL`**, **`MT_CORE_ETF`** et **`CT_SPECULATIVE`**, ou ajustez son ticker Yahoo Finance (`.PA`, `.DE`, US). Toute sortie de `CT_SPECULATIVE` clôture automatiquement le suivi TP/SL associé.
             * **Paramètres Financiers (`.env`) :** Pilotez votre matelas Livret A sanctuarisé (**13 500 €**), votre salaire net socle et votre prime annuelle partagés avec le digest matinal.
             * **Configuration Gemini & Prompts SSOT (`.md`) :** Éditez vos consignes d'investissement avec sauvegarde `.bak` automatique et notification Telegram.
         """)
@@ -1437,24 +1438,38 @@ elif _eq_selected == _EQ_NAV_LABELS[5]:
             cur_sync = conn_sync.cursor()
             closed_reclass = []
             for _, r in edited_df.iterrows():
+                ytkr_clean = str(r["yahoo_ticker"] or "").strip()
+                isin_clean = str(r["isin"] or "").strip()
                 upsert_asset_classification(
                     asset_key=r["asset_key"],
                     name=r["name"],
                     account=r["account"],
-                    isin=r["isin"],
-                    yahoo_ticker=r["yahoo_ticker"],
+                    isin=isin_clean,
+                    yahoo_ticker=ytkr_clean,
                     bucket=r["bucket"],
                 )
+                # Répercuter le ticker Yahoo sur une éventuelle ligne spéculative ouverte
+                if ytkr_clean:
+                    cur_sync.execute(
+                        "UPDATE speculative_equities SET yahoo_ticker = ? WHERE symbol = ? AND account = ? AND status = 'OPEN'",
+                        (ytkr_clean, r["name"], r["account"]),
+                    )
                 # Si le titre passe en CORE ou SALARIAL, fermer son suivi spéculatif TP/SL ouvert
                 if r["bucket"] != "CT_SPECULATIVE":
-                    cur_sync.execute(
-                        "SELECT id FROM speculative_equities WHERE symbol = ? AND account = ? AND status = 'OPEN'",
-                        (r["name"], r["account"]),
-                    )
+                    if isin_clean:
+                        cur_sync.execute(
+                            "SELECT id FROM speculative_equities WHERE status = 'OPEN' AND ((symbol = ? AND account = ?) OR (isin = ? AND account = ?))",
+                            (r["name"], r["account"], isin_clean, r["account"]),
+                        )
+                    else:
+                        cur_sync.execute(
+                            "SELECT id FROM speculative_equities WHERE status = 'OPEN' AND symbol = ? AND account = ?",
+                            (r["name"], r["account"]),
+                        )
                     rows_to_close = cur_sync.fetchall()
                     for (tid_c,) in rows_to_close:
                         cur_sync.execute(
-                            "UPDATE speculative_equities SET status = 'RECLASSIFIED_CORE', closed_at = datetime('now') WHERE id = ?",
+                            "UPDATE speculative_equities SET status = 'RECLASSIFIED_CORE', step = 'CLOSED', closed_at = datetime('now') WHERE id = ?",
                             (tid_c,),
                         )
                         closed_reclass.append(r["name"])
@@ -1463,7 +1478,8 @@ elif _eq_selected == _EQ_NAV_LABELS[5]:
             get_cached_all_classifications.clear()
             get_cached_open_speculative_equities.clear()
             get_cached_equity_reconciliation.clear()
-            send_telegram_notify("🗂️ *MAPPING DES POCHES BOURSE MIS À JOUR VIA WEB*")
+            reclass_note = f"\n• Clôturé(s) du suivi Play : {', '.join(closed_reclass)}" if closed_reclass else ""
+            send_telegram_notify(f"🗂️ *MAPPING DES POCHES BOURSE MIS À JOUR VIA WEB*{reclass_note}")
             st.success("✅ Classification et tickers Yahoo mis à jour en base de données !")
             st.rerun()
 
