@@ -165,19 +165,54 @@ def get_open_speculative_equities():
     return rows
 
 
+def resolve_yahoo_ticker(symbol: str, isin: str = "") -> str:
+    """Résout automatiquement le ticker Yahoo Finance à partir de l'ISIN ou du nom de l'action."""
+    import json
+    import re
+    import urllib.parse
+    import urllib.request
+
+    queries = []
+    if isin and len(str(isin).strip()) >= 10:
+        queries.append(str(isin).strip())
+    clean_name = re.sub(r"\b(SA|SE|NV|AG|PLC|ADR|INC|CORP|LTD|HOLDINGS|TECHNOLOGIES)\b", "", str(symbol), flags=re.IGNORECASE).strip()
+    if clean_name:
+        queries.append(clean_name)
+
+    preferred_suffixes = (".PA", ".DE", ".AS", ".MI", ".MC", ".L")
+    for q in queries:
+        try:
+            url = f"https://query2.finance.yahoo.com/v1/finance/search?q={urllib.parse.quote(q)}&quotesCount=6&newsCount=0"
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            quotes = [item for item in data.get("quotes", []) if item.get("quoteType") == "EQUITY" and item.get("symbol")]
+            if not quotes:
+                continue
+            for item in quotes:
+                tkr = item["symbol"]
+                if tkr.endswith(preferred_suffixes) or "." not in tkr:
+                    return tkr
+            return quotes[0]["symbol"]
+        except Exception:
+            continue
+    return ""
+
+
 def add_speculative_equity(symbol, account, price_entry, quantity, amount_eur, yahoo_ticker="", isin="", tp1_price=0.0, tp2_price=0.0, sl_price=0.0, cw8_price_entry=0.0):
     conn = get_connection()
     c = conn.cursor()
-    tp1 = tp1_price if tp1_price > 0 else round(price_entry * 1.35, 4)
-    tp2 = tp2_price if tp2_price > 0 else round(price_entry * 1.80, 4)
-    sl = sl_price if sl_price > 0 else round(price_entry * 0.85, 4)
+    resolved_ticker = str(yahoo_ticker or "").strip() or resolve_yahoo_ticker(symbol, isin)
+    tp1 = tp1_price if tp1_price > 0 else round(price_entry * 1.22, 4)
+    tp2 = tp2_price if tp2_price > 0 else round(price_entry * 1.50, 4)
+    sl = sl_price if sl_price > 0 else round(price_entry * 0.88, 4)
 
     c.execute("""
         INSERT INTO speculative_equities (
             symbol, yahoo_ticker, account, isin, price_entry, quantity, amount_eur,
             tp1_price, tp2_price, sl_price, cw8_price_entry, highest_price_seen
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    """, (symbol, yahoo_ticker, account, isin, price_entry, quantity, amount_eur, tp1, tp2, sl, cw8_price_entry, price_entry))
+    """, (symbol, resolved_ticker, account, isin, price_entry, quantity, amount_eur, tp1, tp2, sl, cw8_price_entry, price_entry))
     trade_id = c.lastrowid
     conn.commit()
     conn.close()
