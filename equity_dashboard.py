@@ -977,7 +977,7 @@ elif _eq_selected == _EQ_NAV_LABELS[3]:
         st.markdown("""
             Vigie automatisée de cohérence comptable et de gestion des risques Bourse :
             * **Détection Auto des Nouveaux Achats Finary :** Dès qu'un nouvel ordre d'achat exécuté sur votre CTO LCL ou BoursoBank remonte via Finary, le système le détecte ici et vous permet de l'**intégrer en 1 clic** dans votre cockpit Play (avec PRU exact, auto-résolution du ticker Yahoo et alerte Telegram).
-            * **Synchronisation des Volumes & Lignes Fantômes :** Détecte les renforts partiels ($\ge 15\ \%$) et les positions vendues à archiver dans le journal FIFO.
+            * **Synchronisation des Volumes & Lignes Fantômes :** Détecte les renforts partiels (>= 15 %) et les positions vendues à archiver dans le journal FIFO.
             * **Sentinelle Zombies & Tax-Loss Harvesting (PFU 30 %) :** Identifie les actions vives sur CTO accusant une moins-value latente sévère (`≤ -15 %`) et chiffre l'économie d'impôt réalisable en fin d'année fiscale.
         """)
 
@@ -1434,47 +1434,47 @@ elif _eq_selected == _EQ_NAV_LABELS[5]:
         )
 
         if st.button("💾 Sauvegarder le Mapping des Poches & Tickers", type="primary"):
-         rows_snapshot = edited_df.to_dict(orient="records")
-         for r in rows_snapshot:
-             upsert_asset_classification(
-                 asset_key=r["asset_key"],
-                 name=r["name"],
-                 account=r["account"],
-                 isin=str(r["isin"] or "").strip(),
-                 yahoo_ticker=str(r["yahoo_ticker"] or "").strip(),
-                 bucket=r["bucket"],
-             )
+            rows_snapshot = edited_df.to_dict(orient="records")
+            for r in rows_snapshot:
+                upsert_asset_classification(
+                    asset_key=r["asset_key"],
+                    name=r["name"],
+                    account=r["account"],
+                    isin=str(r["isin"] or "").strip(),
+                    yahoo_ticker=str(r["yahoo_ticker"] or "").strip(),
+                    bucket=r["bucket"],
+                )
 
-         conn_sync = get_connection()
-         cur_sync = conn_sync.cursor()
-         closed_reclass = []
-         for r in rows_snapshot:
-             ytkr_clean = str(r["yahoo_ticker"] or "").strip()
-             isin_clean = str(r["isin"] or "").strip()
-             if ytkr_clean:
-                 cur_sync.execute(
-                     "UPDATE speculative_equities SET yahoo_ticker = ? WHERE symbol = ? AND account = ? AND status = 'OPEN'",
-                     (ytkr_clean, r["name"], r["account"]),
-                 )
-             if r["bucket"] != "CT_SPECULATIVE":
-                 if isin_clean:
-                     cur_sync.execute(
-                         "SELECT id FROM speculative_equities WHERE status = 'OPEN' AND ((symbol = ? AND account = ?) OR (isin = ? AND account = ?))",
-                         (r["name"], r["account"], isin_clean, r["account"]),
-                     )
-                 else:
-                     cur_sync.execute(
-                         "SELECT id FROM speculative_equities WHERE status = 'OPEN' AND symbol = ? AND account = ?",
-                         (r["name"], r["account"]),
-                     )
-                 for (tid_c,) in cur_sync.fetchall():
-                     cur_sync.execute(
-                         "UPDATE speculative_equities SET status = 'RECLASSIFIED_CORE', step = 'CLOSED', closed_at = datetime('now') WHERE id = ?",
-                         (tid_c,),
-                     )
-                     closed_reclass.append(r["name"])
-         conn_sync.commit()
-         conn_sync.close()
+            conn_sync = get_connection()
+            cur_sync = conn_sync.cursor()
+            closed_reclass = []
+            for r in rows_snapshot:
+                ytkr_clean = str(r["yahoo_ticker"] or "").strip()
+                isin_clean = str(r["isin"] or "").strip()
+                if ytkr_clean:
+                    cur_sync.execute(
+                        "UPDATE speculative_equities SET yahoo_ticker = ? WHERE symbol = ? AND account = ? AND status = 'OPEN'",
+                        (ytkr_clean, r["name"], r["account"]),
+                    )
+                if r["bucket"] != "CT_SPECULATIVE":
+                    if isin_clean:
+                        cur_sync.execute(
+                            "SELECT id FROM speculative_equities WHERE status = 'OPEN' AND ((symbol = ? AND account = ?) OR (isin = ? AND account = ?))",
+                            (r["name"], r["account"], isin_clean, r["account"]),
+                        )
+                    else:
+                        cur_sync.execute(
+                            "SELECT id FROM speculative_equities WHERE status = 'OPEN' AND symbol = ? AND account = ?",
+                            (r["name"], r["account"]),
+                        )
+                    for (tid_c,) in cur_sync.fetchall():
+                        cur_sync.execute(
+                            "UPDATE speculative_equities SET status = 'RECLASSIFIED_CORE', step = 'CLOSED', closed_at = datetime('now') WHERE id = ?",
+                            (tid_c,),
+                        )
+                        closed_reclass.append(r["name"])
+            conn_sync.commit()
+            conn_sync.close()
             get_cached_all_classifications.clear()
             get_cached_open_speculative_equities.clear()
             get_cached_equity_reconciliation.clear()
