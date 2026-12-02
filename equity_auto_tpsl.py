@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """
 Moteur d'Auto-Ajustement TP/SL Actions par IA (equity_auto_tpsl.py).
-Miroir de auto_tpsl_engine.py :
 - Recalibre automatiquement les paliers TP1 et Stop-Loss des positions marquées auto_tp_sl = 1
-- Applique la règle du Ratchet (le Stop-Loss ne baisse jamais)
+- Respecte l'étape du trade (ENTRY vs TP1_DONE Free Ride) et la règle du Ratchet
 """
 
 import json
@@ -64,25 +63,27 @@ def run_equity_auto_tpsl_cycle(manual_trigger=False):
             "id": t_id,
             "symbol": sym,
             "ticker": ytick,
+            "step": step or "ENTRY",
             "pru_eur": round(entry_p, 4),
             "live_price_eur": round(live_p, 4),
             "high_water_mark_eur": round(max(float(hwm or 0.0), live_p), 4),
             "pnl_pct": round(pnl_pct, 2),
             "current_tp1": round(tp1, 4),
+            "current_tp2": round(tp2, 4),
             "current_sl": round(sl, 4),
             "rsi_1d": m.get("rsi_1d", 50.0),
             "dist_sma200_pct": m.get("dist_sma200_pct", 0.0),
         })
 
     sys_inst = get_system_prompt("equity_auto_tpsl") or (
-        "Tu es un Risk Manager Actions Swing 1-30j. Recalibre TP1 (+8% a +15%) et SL (-6% a -10%) pour chaque position. "
-        "RÈGLE RATCHET : new_sl >= current_sl. Si pnl_pct >= 8.0, new_sl >= pru_eur * 1.01. "
+        "Tu es un Risk Manager Actions Swing 1-30j. Recalibre TP1 (+15% a +25%) et SL (-8% a -12%) pour chaque position. "
+        "RÈGLE RATCHET : new_sl >= current_sl. Si step == 'TP1_DONE', ne modifie pas TP1 et ajuste uniquement le trailing SL (minimum PRU). "
         "Réponds UNIQUEMENT en JSON valide : {\"adjustments\": [{\"id\": 1, \"new_tp1\": 10.5, \"new_sl\": 8.2, \"reason\": \"...\"}]}"
     )
 
     prompt = (
         f"CONTEXTE MACRO BOURSE : Régime={compass['regime']}, VIX={compass['vix']}, CW8 vs SMA200={compass['cw8_dist_sma200_pct']}%\n"
-        f"POSITIONS À RECALIBRER :\n{json.dumps(payload, indent=2, ensure_ascii=False)}"
+        f"POSITIONS À RECALIBRER :\n{json.dumps(payload, separators=(',', ':'), ensure_ascii=False)}"
     )
 
     try:
@@ -95,34 +96,47 @@ def run_equity_auto_tpsl_cycle(manual_trigger=False):
         data = json.loads(match.group(0))
         adjustments = data.get("adjustments", [])
         pos_by_id = {p[0]: p for p in auto_positions}
-        pos_by_id_live = {item["id"]: item["live_price_eur"] for item in payload}
+        pos_by_id_meta = {item["id"]: item for item in payload}
 
         for adj in adjustments:
             pid = int(adj.get("id", 0))
             if pid not in pos_by_id:
                 continue
             orig = pos_by_id[pid]
+            entry_p = float(orig[5] or 0.0)
             orig_tp1 = float(orig[8] or 0.0)
             orig_tp2 = float(orig[9] or 0.0)
             orig_sl = float(orig[10] or 0.0)
+            step_curr = str(orig[11] or "ENTRY")
             sym = orig[1]
 
             proposed_tp1 = float(adj.get("new_tp1", orig_tp1))
             proposed_sl = float(adj.get("new_sl", orig_sl))
             reason = adj.get("reason", "Ajustement technique IA")
 
-            live_p_curr = float(pos_by_id_live.get(pid, 0.0))
-            tp_breached = (orig_tp1 > 0 and live_p_curr >= orig_tp1 * 0.98)
+            meta_curr = pos_by_id_meta.get(pid, {})
+            live_p_curr = float(meta_curr.get("live_price_eur", 0.0))
+            hwm_curr = float(meta_curr.get("high_water_mark_eur", live_p_curr))
 
-            # Garde-fou Python Trailing TP1 Swing 1-30j : si TP1 atteint/dépassé, projeter +14% min au-dessus du live et verrouiller SL à 94%
-            if tp_breached:
-                min_trailing_tp1 = round(live_p_curr * 1.14, 4)
-                final_tp1 = max(proposed_tp1, min_trailing_tp1)
-                min_lock_sl = round(live_p_curr * 0.94, 4)
-                final_sl = max(orig_sl, proposed_sl, min_lock_sl)
+            if step_curr in ("TP1_DONE", "TP2_DONE"):
+                # En Free Ride : conserver TP1 tel quel et laisser respirer le SL à -12% sous le HWM (jamais sous PRU)
+                final_tp1 = orig_tp1
+                max_safe_sl = round(live_p_curr * 0.90, 4) if live_p_curr > 0 else proposed_sl
+                trailing_sl = round(hwm_curr * 0.88, 4)
+                candidate_sl = min(max(orig_sl, proposed_sl, trailing_sl), max_safe_sl)
+                final_sl = max(orig_sl, round(entry_p, 4), candidate_sl)
             else:
-                final_sl = max(orig_sl, proposed_sl)
-                final_tp1 = proposed_tp1 if proposed_tp1 > 0 else orig_tp1
+                tp_breached = (orig_tp1 > 0 and live_p_curr >= orig_tp1 * 0.99)
+                if tp_breached:
+                    # TP1 atteint en attente d'exécution : sécuriser le Break-Even (+1%) en gardant 10% de marge sous le live
+                    final_tp1 = orig_tp1
+                    be_lock = round(entry_p * 1.01, 4) if entry_p > 0 else orig_sl
+                    max_safe_sl = round(live_p_curr * 0.90, 4) if live_p_curr > 0 else proposed_sl
+                    final_sl = max(orig_sl, min(max(proposed_sl, be_lock), max_safe_sl))
+                else:
+                    max_safe_sl = round(live_p_curr * 0.92, 4) if live_p_curr > 0 else proposed_sl
+                    final_sl = max(orig_sl, min(proposed_sl, max_safe_sl))
+                    final_tp1 = proposed_tp1 if proposed_tp1 > 0 else orig_tp1
 
             if abs(final_sl - orig_sl) > 0.01 or abs(final_tp1 - orig_tp1) > 0.01:
                 update_equity_levels(pid, final_tp1, orig_tp2, final_sl)
