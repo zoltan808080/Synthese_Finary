@@ -1434,47 +1434,47 @@ elif _eq_selected == _EQ_NAV_LABELS[5]:
         )
 
         if st.button("💾 Sauvegarder le Mapping des Poches & Tickers", type="primary"):
-            conn_sync = get_connection()
-            cur_sync = conn_sync.cursor()
-            closed_reclass = []
-            for _, r in edited_df.iterrows():
-                ytkr_clean = str(r["yahoo_ticker"] or "").strip()
-                isin_clean = str(r["isin"] or "").strip()
-                upsert_asset_classification(
-                    asset_key=r["asset_key"],
-                    name=r["name"],
-                    account=r["account"],
-                    isin=isin_clean,
-                    yahoo_ticker=ytkr_clean,
-                    bucket=r["bucket"],
-                )
-                # Répercuter le ticker Yahoo sur une éventuelle ligne spéculative ouverte
-                if ytkr_clean:
-                    cur_sync.execute(
-                        "UPDATE speculative_equities SET yahoo_ticker = ? WHERE symbol = ? AND account = ? AND status = 'OPEN'",
-                        (ytkr_clean, r["name"], r["account"]),
-                    )
-                # Si le titre passe en CORE ou SALARIAL, fermer son suivi spéculatif TP/SL ouvert
-                if r["bucket"] != "CT_SPECULATIVE":
-                    if isin_clean:
-                        cur_sync.execute(
-                            "SELECT id FROM speculative_equities WHERE status = 'OPEN' AND ((symbol = ? AND account = ?) OR (isin = ? AND account = ?))",
-                            (r["name"], r["account"], isin_clean, r["account"]),
-                        )
-                    else:
-                        cur_sync.execute(
-                            "SELECT id FROM speculative_equities WHERE status = 'OPEN' AND symbol = ? AND account = ?",
-                            (r["name"], r["account"]),
-                        )
-                    rows_to_close = cur_sync.fetchall()
-                    for (tid_c,) in rows_to_close:
-                        cur_sync.execute(
-                            "UPDATE speculative_equities SET status = 'RECLASSIFIED_CORE', step = 'CLOSED', closed_at = datetime('now') WHERE id = ?",
-                            (tid_c,),
-                        )
-                        closed_reclass.append(r["name"])
-            conn_sync.commit()
-            conn_sync.close()
+         rows_snapshot = edited_df.to_dict(orient="records")
+         for r in rows_snapshot:
+             upsert_asset_classification(
+                 asset_key=r["asset_key"],
+                 name=r["name"],
+                 account=r["account"],
+                 isin=str(r["isin"] or "").strip(),
+                 yahoo_ticker=str(r["yahoo_ticker"] or "").strip(),
+                 bucket=r["bucket"],
+             )
+
+         conn_sync = get_connection()
+         cur_sync = conn_sync.cursor()
+         closed_reclass = []
+         for r in rows_snapshot:
+             ytkr_clean = str(r["yahoo_ticker"] or "").strip()
+             isin_clean = str(r["isin"] or "").strip()
+             if ytkr_clean:
+                 cur_sync.execute(
+                     "UPDATE speculative_equities SET yahoo_ticker = ? WHERE symbol = ? AND account = ? AND status = 'OPEN'",
+                     (ytkr_clean, r["name"], r["account"]),
+                 )
+             if r["bucket"] != "CT_SPECULATIVE":
+                 if isin_clean:
+                     cur_sync.execute(
+                         "SELECT id FROM speculative_equities WHERE status = 'OPEN' AND ((symbol = ? AND account = ?) OR (isin = ? AND account = ?))",
+                         (r["name"], r["account"], isin_clean, r["account"]),
+                     )
+                 else:
+                     cur_sync.execute(
+                         "SELECT id FROM speculative_equities WHERE status = 'OPEN' AND symbol = ? AND account = ?",
+                         (r["name"], r["account"]),
+                     )
+                 for (tid_c,) in cur_sync.fetchall():
+                     cur_sync.execute(
+                         "UPDATE speculative_equities SET status = 'RECLASSIFIED_CORE', step = 'CLOSED', closed_at = datetime('now') WHERE id = ?",
+                         (tid_c,),
+                     )
+                     closed_reclass.append(r["name"])
+         conn_sync.commit()
+         conn_sync.close()
             get_cached_all_classifications.clear()
             get_cached_open_speculative_equities.clear()
             get_cached_equity_reconciliation.clear()
