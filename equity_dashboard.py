@@ -1070,7 +1070,8 @@ elif _eq_selected == _EQ_NAV_LABELS[3]:
                         new_step = "TP1_DONE"
                         sold_q = prev_row[0] - disc["adjusted_qty"]
                         sold_inv = round(sold_q * prev_row[1], 2)
-                        curr_p_est = (disc["finary_val"] / disc["adjusted_qty"]) if disc["adjusted_qty"] > 0 else prev_row[1]
+                        f_val = float(disc.get("finary_val") or disc.get("current_val") or disc.get("adjusted_amount_eur") or 0.0)
+                        curr_p_est = (f_val / disc["adjusted_qty"]) if (disc["adjusted_qty"] > 0 and f_val > 0) else prev_row[1]
                         realized_pnl = round((sold_q * curr_p_est) - sold_inv, 2)
                         realized_pct = round(((curr_p_est - prev_row[1]) / prev_row[1] * 100.0), 2) if prev_row[1] > 0 else 0.0
                         c.execute("PRAGMA table_info(closed_equity_trades)")
