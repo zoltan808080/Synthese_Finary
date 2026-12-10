@@ -1,3 +1,13 @@
+
+def _budget_to_thinking_level(budget: int) -> str | None:
+    if budget < 0:
+        return None
+    if budget <= 1024:
+        return "LOW"
+    if budget <= 4096:
+        return "MEDIUM"
+    return "HIGH"
+
 #!/usr/bin/env python3
 """
 Moteur de Digest Quotidien, Hebdomadaire et Mensuel du Patrimoine (v1.9.0).
@@ -422,9 +432,19 @@ def extract_finary_cash_and_savings(invest_data, holdings_data=None):
             else:
                 sec_sum += item_val
 
+        fiats_list = acc.get("fiats") or acc.get("bank_account_fiats") or []
+        fiats_cash = sum(
+            float(f.get("current_value") or f.get("balance") or 0.0)
+            for f in fiats_list
+            if isinstance(f, dict)
+        )
+
         if explicit_cash > 0:
             brokerage_cash += explicit_cash
             brokerage_cash_details.append(f"{acc_name} : {explicit_cash:,.2f} €")
+        elif fiats_cash > 0:
+            brokerage_cash += fiats_cash
+            brokerage_cash_details.append(f"{acc_name} (Espèces) : {fiats_cash:,.2f} €")
         elif cash_in_sec > 0:
             brokerage_cash += cash_in_sec
             brokerage_cash_details.append(f"{acc_name} (Espèces) : {cash_in_sec:,.2f} €")
@@ -1658,21 +1678,33 @@ CONSIGNES DE RÉDACTION :
 
 Ne génère PAS les balises <html>, <head>, <body>, le conteneur principal ni le tableau des indices. Rends uniquement des blocs HTML propres."""
 
-    modeles = [
-        "gemini-4-argon",
-        "gemini-3.8-flash",
-        "gemini-3.6-flash",
-        "gemini-3.5-flash",
-        "gemini-3.5-flash-lite"
-    ]
+    free_key = os.getenv("GEMINI_API_KEY_FREE", "").strip()
+    free_client = genai.Client(api_key=free_key) if free_key else None
+    active_client = client
+
+    try:
+        with open("/home/gregoire_senant/Synthese_finary/config/gemini_config.json", "r", encoding="utf-8") as _cf:
+            _gcfg = json.load(_cf)
+        modeles = _gcfg.get("models_priority", ["gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"])
+        _t_budget = int(_gcfg.get("hydrogen_thinking_budget", 1024))
+    except Exception:
+        modeles = ["gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"]
+        _t_budget = 1024
 
     for modele in modeles:
+        is_hydrogen = "hydrogen" in modele.lower()
+        cfg_search = {"tools": [{"google_search": {}}]}
+        cfg_std = {}
+        if is_hydrogen and _t_budget >= 0:
+            cfg_search["thinking_config"] = {"thinking_level": _budget_to_thinking_level(_t_budget)}
+            cfg_std["thinking_config"] = {"thinking_level": _budget_to_thinking_level(_t_budget)}
+
         try:
             logging.info(f"🤖 Tentative d'analyse avec {modele} (avec recherche Web)...")
-            response = client.models.generate_content(
+            response = active_client.models.generate_content(
                 model=modele,
                 contents=prompt,
-                config={"tools": [{"google_search": {}}]}
+                config=cfg_search
             )
             if response.text:
                 clean_ai_html = response.text.replace("```html", "").replace("```", "").strip()
@@ -1681,12 +1713,17 @@ Ne génère PAS les balises <html>, <head>, <body>, le conteneur principal ni le
                     equity_alerts, div_metrics, re_data, sal_data, eq_pockets, clean_ai_html, modele, period_type, current_horizon
                 )
         except Exception as e:
+            err_s = str(e)
+            if "402" in err_s and free_client and active_client is not free_client:
+                logging.warning("🔀 Crédit Paid épuisé (402) dans digest : bascule sur GEMINI_API_KEY_FREE.")
+                active_client = free_client
             logging.warning(f"⚠️ Recherche Web ou modèle {modele} indisponible ({e}). Bascule en mode standard...")
 
         try:
-            response = client.models.generate_content(
+            response = active_client.models.generate_content(
                 model=modele,
-                contents=prompt
+                contents=prompt,
+                config=cfg_std if cfg_std else None
             )
             if response.text:
                 clean_ai_html = response.text.replace("```html", "").replace("```", "").strip()
