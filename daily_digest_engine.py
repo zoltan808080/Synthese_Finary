@@ -528,6 +528,13 @@ def compute_equity_4_pockets_breakdown(invest_data, cash_details):
     val_mt = 0.0
     val_ct = 0.0
     spec_lines = []
+    spec_db_map = {}
+    if EQUITY_DB_AVAILABLE:
+        try:
+            for r in get_open_speculative_equities():
+                spec_db_map[(r[1], r[3])] = r
+        except Exception:
+            pass
 
     res_inv = invest_data.get("result", invest_data) if isinstance(invest_data, dict) else {}
     for acc in res_inv.get("accounts", []):
@@ -563,10 +570,26 @@ def compute_equity_4_pockets_breakdown(invest_data, cash_details):
             elif bucket == "MT_CORE_ETF":
                 val_mt += val
             else:
+                if name.strip().upper() == "CASH":
+                    continue
                 val_ct += val
                 cost_b = (qty * pru) if (qty > 0 and pru > 0) else val
                 pnl_p = ((val - cost_b) / cost_b * 100.0) if cost_b > 0 else 0.0
-                spec_lines.append(f"{name} ({pnl_p:+.1f}%)")
+                db_r = spec_db_map.get((name, acc_name))
+                tag = ""
+                if db_r:
+                    st_v = str(db_r[11] or "ENTRY")
+                    sl_v = float(db_r[10] or 0.0)
+                    if st_v in ("TP1_DONE", "TP2_DONE") or (pru > 0 and sl_v >= pru):
+                        tag = " [TP1_DONE / FREE RIDE]"
+                    if db_r[15]:
+                        try:
+                            d_dt = datetime.date.fromisoformat(str(db_r[15])[:10])
+                            days_o = max(0, (datetime.date.today() - d_dt).days)
+                            tag += f" [{days_o}j]"
+                        except Exception:
+                            pass
+                spec_lines.append(f"{name} ({pnl_p:+.1f}%){tag}")
 
     brokerage_cash = float(cash_details.get("brokerage_cash", 0.0))
     arbitrable_savings = float(cash_details.get("arbitrable_savings", 0.0))
@@ -1082,12 +1105,12 @@ def render_salary_cashflow_card_html(sal_data, div_metrics, re_data):
                             </div>
                         </td>
                         <td class="alloc-col" style="width: 50%; padding-left: 8px; vertical-align: top; border-left: 1px dashed #e2e8f0;">
-                            <div style="font-size: 11px; color: #64748b; font-weight: 600;">Solde Net Après Mensualité RP</div>
+                            <div style="font-size: 11px; color: #64748b; font-weight: 600;">Flux Épargne Projeté Fin de Mois</div>
                             <div style="font-size: 20px; font-weight: 800; color: #059669; margin-top: 2px;">
                                 {free_cf:+,.2f} € <span style="font-size: 12px; font-weight: 600; color: #059669;">/ mois</span>
                             </div>
                             <div style="font-size: 11px; color: #166534; margin-top: 4px; line-height: 1.4;">
-                                ✓ Mensualité crédit RP (-{loan_pay:,.2f} €) déduite. Solde disponible pour charges courantes et renforts d'investissement.
+                                ✓ Mensualité crédit RP (-{loan_pay:,.2f} €) déduite. Flux prévisionnel encaissé en fin de mois (paie + loyer LMNP).
                             </div>
                         </td>
                     </tr>
@@ -1580,7 +1603,7 @@ def load_wealth_advisory_instructions():
                 return f.read().strip()
         except Exception:
             pass
-    return "Consulte exclusivement les comptes existants (CTO BoursoBank, CTO LCL, PEE EDF, Mon Petit Placement, Crypto, Livret A). Interdiction formelle de recommander un PEA ou une Assurance-Vie."
+    return "Consulte exclusivement les comptes existants (CTO BoursoBank, CTO LCL, PEE EDF, Mon Petit Placement, Crypto, Livret A). Priorité PEA BoursoBank pour ETF Cœur ; zéro Assurance-Vie."
 
 
 def generate_enhanced_analysis_html(kpi_data, movers_data, top_positions, benchmarks, equity_alerts, div_metrics, re_data, sal_data, eq_pockets, period_type):
@@ -1614,6 +1637,34 @@ def generate_enhanced_analysis_html(kpi_data, movers_data, top_positions, benchm
         if equity_alerts else "Aucun actif en surconcentration critique."
     )
 
+    spec_list = eq_pockets.get("spec_lines_preview") or []
+    spec_detail_str = ", ".join(spec_list) if spec_list else "Aucune"
+    b_det = cd.get("brokerage_cash_details") or []
+    brokerage_details_str = " | ".join(b_det) if b_det else "N/A"
+    closed_summary_block = ""
+    if period_type in ("weekly", "monthly"):
+        lb_days = 7 if period_type == "weekly" else 30
+        c_lines = []
+        cut = (datetime.date.today() - datetime.timedelta(days=lb_days)).isoformat()
+        if EQUITY_DB_AVAILABLE:
+            try:
+                from equity_db_manager import get_closed_equity_history
+                for c in get_closed_equity_history():
+                    if str(c[9] or "")[:10] >= cut:
+                        c_lines.append(f"• [Actions] {c[1]}: {c[6]:+.2f}€ ({c[10]})")
+            except Exception:
+                pass
+        try:
+            from db_manager import get_closed_trades_history
+            for c in get_closed_trades_history():
+                if str(c[9] or "")[:10] >= cut:
+                    c_lines.append(f"• [Crypto] {c[1]}: {c[6]:+.2f}€ ({c[10]})")
+        except Exception:
+            pass
+        if c_lines:
+            hdr = f"\nBILAN DES CLÔTURES ({lb_days} DERNIERS JOURS) :\n"
+            closed_summary_block = hdr + "\n".join(c_lines) + "\n"
+
     nl = "\n"
     prompt = f"""{advisory_doctrine}
 
@@ -1638,7 +1689,7 @@ def generate_enhanced_analysis_html(kpi_data, movers_data, top_positions, benchm
   • Boussole Macro Bourse : Régime {eq_pockets['macro_compass'].get('regime')} ({eq_pockets['macro_compass'].get('macro_stars')}/5 ⭐) | VIX : {eq_pockets['macro_compass'].get('vix')} | MSCI World vs SMA200 : {eq_pockets['macro_compass'].get('cw8_dist_sma200_pct'):+.1f}%
   • 1. Socle Salarial & Retraite (LT_SALARIAL) : {eq_pockets['lt_salarial']['val']:,.2f} € ({eq_pockets['lt_salarial']['pct']:.1f}%) [Intouchable]
   • 2. Cœur Indiciel & Fonds (MT_CORE_ETF) : {eq_pockets['mt_core_etf']['val']:,.2f} € ({eq_pockets['mt_core_etf']['pct']:.1f}%)
-  • 3. Poche Spéculative 'Actions Chocs' (CT_SPECULATIVE) : {eq_pockets['ct_speculative']['val']:,.2f} € ({eq_pockets['ct_speculative']['pct']:.1f}% vs cap strict ≤ 6.0%)
+  • 3. Poche Spéculative 'Actions Chocs' (CT_SPECULATIVE) : {eq_pockets['ct_speculative']['val']:,.2f} € ({eq_pockets['ct_speculative']['pct']:.1f}% vs cap strict ≤ 6.0%) — Lignes : {spec_detail_str}
   • 4. Poudre Sèche Bourse : {eq_pockets['cash_bourse']['val']:,.2f} € ({eq_pockets['cash_bourse']['pct']:.1f}%)
 - Flux Financiers Globaux (Activité + Passif) :
   • Salaire Net du Mois en cours : {sal_data['current_month_salary']:,.2f} € {sal_data['detail_label']} (Socle mensuel: {sal_data['base_salary']:,.2f} €)
@@ -1670,8 +1721,8 @@ CONSIGNES DE RÉDACTION :
    - RÈGLE ABSOLUE : Toute ligne listée dans `MOUVEMENTS D'ORDRES EXÉCUTÉS` correspond à un arbitrage volontaire (vente partielle / prise de profit ou achat) et NON à un krach du titre. Présente-la comme une prise de profit / rotation réussie et ne génère JAMAIS d'alerte de chute boursière sur ces lignes.
 3. **🎯 CONSEILS TACTIQUES & ARBITRAGES PATRIMONIAUX (HORIZON : {period_type.upper()})** :
    - Applique strictement la doctrine de l'horizon {period_type.upper()}.
-   - Rappel formel : interdiction de suggérer un PEA ou une Assurance-Vie. Travaille uniquement avec le CTO BoursoBank, le CTO LCL, le PEE avec abondement, Mon Petit Placement, la Crypto ou le surplus Livret A.
-   - Respecte le cloisonnement des 4 poches Actions (Poche Spéculative plafonnée à 6 % max, profits recyclés vers le Cœur ETF MT/LT) et calibre les tickets sur le flux net disponible ({sal_data['net_free_cash_flow_month']:,.2f} €).
+   - Rappel formel : interdiction de suggérer une Assurance-Vie. Le **PEA BoursoBank** est ouvert et prioritaire pour les ETF Cœur (`WPEA`, `CW8`, `ESE`, `MEUD`). Travaille uniquement avec le CTO BoursoBank, le CTO LCL, le PEE avec abondement, Mon Petit Placement, la Crypto ou le surplus Livret A.
+   - Respecte le cloisonnement des 4 poches Actions (Poche Spéculative plafonnée à 6 % max, profits recyclés vers le Cœur ETF MT/LT) et ne recommande JAMAIS de vendre 50% sur une ligne `[TP1_DONE / FREE RIDE]`, et distingue la Poudre Sèche immédiate ({cd.get('total_dry_powder', 0):,.2f} €) du Flux projeté fin de mois ({sal_data['net_free_cash_flow_month']:,.2f} €).
    - Si une opportunité nette se dégage, produis impérativement le ticket d'arbitrage normé dans un bloc <pre> stylisé.
 4. **📅 Agenda Financier & Catalyseurs Clés** :
    - Événements clés des 7 à 14 prochains jours pour les principales positions.
