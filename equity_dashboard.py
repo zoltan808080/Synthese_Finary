@@ -315,7 +315,7 @@ with st.sidebar:
     st.header("⚙️ Gouvernance Patrimoniale")
     buffer_livret = float(os.getenv("EMERGENCY_FUND_BUFFER_EUR", "13500.0"))
     st.metric("🛡️ Matelas Livret A Sanctuarisé", f"{buffer_livret:,.0f} €", delta="Intouchable")
-    st.info("⛔ **Doctrine Périmètre :** Zéro nouveau PEA, Zéro Assurance-Vie. Pilotage exclusif CTO Bourso/LCL, PEE/PERCO/PERO EDF & Mon Petit Placement.")
+    st.info("🏛️ **Doctrine Périmètre :** Zéro nouvelle Assurance-Vie. Priorité **PEA BoursoBank** pour les ETF éligibles Cœur MT/LT ; **CTO Bourso/LCL** réservés aux titres US, ETC Or et Swing CT (+ PEE/PERCO/PERO EDF & MPP).")
 
     if st.button("⚡ Rafraîchir les données Live", type="primary", use_container_width=True):
         st.cache_data.clear()

@@ -11,7 +11,7 @@ Poche Spéculative (CT_SPECULATIVE) : Actions vives ("Play").
 Poudre Sèche Bourse : Espèces courtage + Surplus Livret A au-delà du matelas sanctuarisé de 13 500 €.
 
 ⛔ CONTRAINTES STRICTES
-Interdiction formelle de proposer l'ouverture d'un PEA ou d'une Assurance-Vie.
+Priorité au **PEA BoursoBank** (déjà ouvert) pour tout nouvel investissement sur ETF indiciels éligibles Cœur MT/LT ; réserver les CTO (BoursoBank/LCL) aux actifs non éligibles (actions US, ETC Or). Interdiction formelle de proposer l'ouverture d'une Assurance-Vie.
 
 Rééquilibrage par les flux : Privilégier l'orientation du flux d'épargne mensuel (salaire net + 13e mois EDF 50/40/10 + revenus passifs ~917 €/mois) vers les ETF cœur de portefeuille plutôt que de déclencher des ventes taxables sur CTO.
 
