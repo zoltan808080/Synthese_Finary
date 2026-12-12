@@ -181,8 +181,42 @@ def get_portfolio_exclusions():
     return exclusions
 
 
+def fetch_okx_europe_tradable_pairs(session):
+    """
+    Récupère les actifs réellement négociables en Spot sur OKX Europe (MiCA : USDC ou EUR uniquement).
+    Retourne un dict {baseCcy: "SYM-USDC" ou "SYM-EUR"}.
+    """
+    tradable = {}
+    for host in ("https://eea.okx.com", "https://www.okx.com"):
+        try:
+            url = f"{host}/api/v5/public/instruments?instType=SPOT"
+            res = session.get(url, timeout=5.0)
+            if res.status_code == 200:
+                data = res.json().get("data", [])
+                for item in data:
+                    if item.get("state") != "live":
+                        continue
+                    base = str(item.get("baseCcy", "")).upper().strip()
+                    quote = str(item.get("quoteCcy", "")).upper().strip()
+                    inst_id = str(item.get("instId", "")).upper().strip()
+                    if quote == "USDC":
+                        tradable[base] = inst_id
+                    elif quote == "EUR" and base not in tradable:
+                        tradable[base] = inst_id
+                if tradable:
+                    logging.info(f"🇪🇺 Catalogue OKX Europe (MiCA USDC/EUR) : {len(tradable)} actifs négociables détectés.")
+                    return tradable
+        except Exception as e:
+            logging.warning(f"⚠️ Erreur récupération instruments {host} : {e}")
+    return tradable
+
+
 def fetch_okx_liquid_spot_tickers(session, min_volume_usd=4_000_000):
-    """Récupère les paires Spot USDT liquides sur OKX (>= min_volume_usd)."""
+    """
+    Récupère les paires Spot liquides sur OKX en les filtrant strictement sur les actifs
+    réellement négociables en France / EEE (OKX Europe MiCA : cotation USDC ou EUR).
+    """
+    eu_tradable_map = fetch_okx_europe_tradable_pairs(session)
     url = "https://www.okx.com/api/v5/market/tickers?instType=SPOT"
     candidates = []
     try:
@@ -195,6 +229,9 @@ def fetch_okx_liquid_spot_tickers(session, min_volume_usd=4_000_000):
                 base_sym = inst_id.replace("-USDT", "").upper().strip()
                 if base_sym in TOKENIZED_STOCKS_BLACKLIST:
                     continue
+                # Verrou géographique MiCA : ignorer tout actif non listé en USDC ou EUR sur OKX Europe
+                if eu_tradable_map and base_sym != "BTC" and base_sym not in eu_tradable_map:
+                    continue
                 vol_usd = float(item.get("volCcy24h", 0.0) or 0.0)
                 if vol_usd < min_volume_usd:
                     continue
@@ -204,7 +241,8 @@ def fetch_okx_liquid_spot_tickers(session, min_volume_usd=4_000_000):
                 candidates.append({
                     "symbol": base_sym,
                     "inst_id": inst_id,
-                    "exchange": "OKX",
+                    "tradable_pair": eu_tradable_map.get(base_sym, f"{base_sym}-USDC"),
+                    "exchange": "OKX (EU)",
                     "last_price": last_px,
                     "volume_24h_usd": vol_usd,
                     "pnl_24h_pct": pnl_24h,
@@ -372,10 +410,10 @@ def fetch_token_tech_micro_metrics(
                 "allocation_eur": alloc_eur,
                 "max_risk_eur": max_risk_eur,
                 "sl_pct": sl_pct,
-                "entry_limit_usdt": entry_usdt,
-                "stop_loss_usdt": sl_usdt,
-                "tp1_usdt": tp1_usdt,
-                "tp2_usdt": tp2_usdt,
+                "entry_limit_usdc": entry_usdt,
+                "stop_loss_usdc": sl_usdt,
+                "tp1_usdc": tp1_usdt,
+                "tp2_usdc": tp2_usdt,
                 "entry_limit_eur": round(entry_usdt * usd_eur_rate, 6),
                 "stop_loss_eur": round(sl_usdt * usd_eur_rate, 6),
                 "tp1_eur": round(tp1_usdt * usd_eur_rate, 6),

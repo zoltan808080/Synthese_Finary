@@ -81,7 +81,7 @@ Pour chaque setup validant **au moins 4/5 ⭐** (et si l'enveloppe < 12%), gén�
 │ 🚀 TICKET D'ORDRE SWING (1-30J) — SCORE : ⭐⭐⭐⭐ [Score/5]   │
 ├────────────────────────────────────────────────────────┤
 │ Token & Exchange : [SYMBOLE] ([OKX | KRAKEN])          │
-│ Paire            : [SYMBOLE/USDT ou SYMBOLE/EUR]       │
+│ Paire            : [SYMBOLE/USDC ou SYMBOLE/EUR — MiCA France]       │
 │ Type d'ordre     : BUY LIMIT                           │
 │ Allocation Cible : [Montant € Risk-Parity, ex: 155,00 € | Risque SL <= 25 €]          │
 │ Prix Entrée Max  : [X.XXXX $ (OKX) / X.XXXX € (BDD)] (Trigger RSI : [...])  │
