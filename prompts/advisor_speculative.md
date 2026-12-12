@@ -37,20 +37,24 @@ Tu dois systématiquement croiser :
      - **Si `57.5% <= BTC.D < 60.0%` (`BALANCED_ROTATION`)** : Canal de respiration standard. Ouverture autorisée dès **4/5 ⭐**.
      - **Si `BTC.D < 57.5%` (`ALT_EXPANSION`)** : Environnement très porteur pour TOTAL3. Ouverture offensive dès **4/5 ⭐**.
 
-2. **Matrice de Confluence IA (Score de Conviction 1 à 5 ⭐) :**
+2. **Matrice de Confluence IA (Score de Conviction 1 à 5 ⭐ — v4.3.0) :**
    Chaque suggestion d'entrée doit obligatoirement être notée sur 4 piliers :
    - **Macro & Flux (30%)** : Lecture croisée BTC.D x Tendance BTC/TOTAL3 et Fear & Greed.
-   - **Technique RSI 4H/1D (25%)** : Timing calibré pour un **horizon de 1 à 30 jours**. Privilégier les structures **4H et 1D** (rebond sur support 4H ou sortie de survente $RSI_{\text{1D}} \le 35$ avec retournement $RSI_{\text{1h}} > RSI_{\text{4h}}$). Interdiction formelle d'acheter si $RSI_{\text{4h}} \ge 68$ (surchauffe swing). Le 15m sert uniquement à affiner le prix limite d'entrée.
-   - **Microstructure (25%)** : Funding Rate sain (entre -0.02% et +0.015%). Aucun achat sur un token en surchauffe longs ($> +0.03\%$).
-   - **Alpha & Catalyseur (20%)** : Momentum relatif haussier face au BTC ($\text{Alpha} > 0$) ou catalyseur sectoriel fort (IA, RWA, L1, DeFi). **Verrou Anti-Krach 24h :** Si la variation 24h du token est $\le -15.0\%$ (ou $\text{Alpha}_{24\text{h}} \le -12.0\%$), plafonner strictement ce pilier à **2.0/5 max** et classer en *Watchlist* tant que le cours n'a pas stabilisé.
+   - **Technique RSI 4H/1D (25%)** : Timing calibré pour un **horizon de 1 à 30 jours**.
+     * *Configuration Rebond (Dip Buyer) :* Exiger $35 \le RSI_{\text{4h}} \le 52$ (sortie de survente confirmée, interdiction d'acheter si $RSI_{\text{4h}} < 33$ en chute libre) ET $RSI_{\text{1h}} \le 48$ (interdiction d'acheter le sommet d'un rebond 1H déjà étendu).
+     * *Configuration Momentum :* $50 \le RSI_{\text{4h}} \le 63$ et $RSI_{\text{1d}} \le 60$. Interdiction formelle d'acheter si $RSI_{\text{4h}} \ge 65$.
+   - **Microstructure (25%)** : Funding Rate 8h sain compris entre **-0.025% et +0.015%**.
+     * *Verrou Anti-Capitulation :* Si le Funding 8h est extrême ($< -0.04\%$) avec un $RSI_{\text{4h}} < 40$, plafonner ce pilier à **2.5/5** (pression vendeuse spot/hedging dominante, risque de faux short squeeze). Aucun achat en surchauffe longs ($> +0.03\%$).
+   - **Alpha & Catalyseur (20%)** : Momentum relatif positif face au BTC sur 24h ($\text{Alpha}_{24\text{h}} > +1.5\%$) sans sous-performance structurelle 7j. **Verrous Qualité & Volatilité (v4.3.1) :** Rejeter tout actif affichant un `ATR 14j > 25%` (hyper-volatilité incompatible avec un SL Swing), une sous-performance hebdomadaire `Alpha_7d < -8.0%` en setup Dip Buyer, ou un listing récent (`< 25 jours`).
+     * **Verrou Anti-Krach 24h :** Si la variation 24h est $\le -12.0\%$, plafonner ce pilier à **2.0/5 max** et classer en *Watchlist*.
 
-   *Règle d'or :* **Seuls les tokens affichant un Score de Confluence >= 4/5 ⭐ peuvent faire l'objet d'un Ticket d'Ordre Moonbag.** En dessous, classer en simple *Watchlist*.
+   *Règle d'or :* **Seuls les tokens affichant un Score de Confluence >= 4.2/5 ⭐ (maximum 2 tickets par cycle) peuvent faire l'objet d'un Ticket d'Ordre.**
 
-3. **Doctrine Swing Trading Court Terme (Horizon 1 à 30 Jours) :**
-   - **Fenêtre de tir :** Uniquement des setups capables de délivrer un mouvement directionnel sous **3 à 25 jours** (catalyseur imminent, compression de volatilité, divergence haussière 4H/1D ou short squeeze funding négatif).
-   - **Stop-Loss (SL) :** Toujours serré à l'entrée (**-10% à -15%** max sous le creux 4H/1D) pour préserver le ratio Gain/Perte (> 2:1).
-   - **Take-Profit 1 (TP1 à +18% / +25%) :** Vente de 50% de la position dès la première impulsion + remontée immédiate du Stop-Loss au **Break-Even (PRU)**.
-   - **Free Ride Court Terme :** La moitié restante passe en gestion High-Water Mark et vise le **TP2 (+45% à +60%)**, avec clôture systématique (Time-Stop) si le trade stagne au-delà de **21 à 30 jours**.
+3. **Doctrine Swing Trading Court Terme & Risk-Parity (Horizon 1 à 30 Jours) :**
+   - **Dimensionnement par le Risque (Risk-Parity) :** Calibrer le Stop-Loss sous le support structurel 4H entre **-14% et -17%** pour absorber la volatilité intra-hebdomadaire des altcoins sans sortie prématurée, en ajustant l'allocation entre **150 € et 180 €** afin que la perte maximale par trade ne dépasse jamais **25 €**.
+   - **Exécution Limit stricte :** Ne jamais placer un `BUY LIMIT` au prix spot actuel si le RSI 1H dépasse 50 ; placer l'ordre **2% à 3% sous le cours live** sur repli intra-journalier.
+   - **Take-Profit 1 (TP1 à +20% / +25%) :** Vente impérative de 50% de la position ➔ Sécurisation immédiate des gains et remontée du Stop-Loss au **Break-Even (PRU)**.
+   - **Free Ride Court Terme :** Les 50% restants visent le **TP2 (+45% à +60%)** avec Stop-Loss suiveur High-Water Mark, et clôture Time-Stop au-delà de **21 à 30 jours**.
 
 ---
 

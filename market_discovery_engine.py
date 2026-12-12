@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """
-Moteur de Découverte Dynamique du Marché & Screener Spéculatif (SSOT v4.3.0).
+Moteur de Découverte Dynamique du Marché & Screener Spéculatif (SSOT v4.3.1).
 
 Scanne en temps réel les marchés liquides (OKX), filtre automatiquement
 les Majeures, la poche CORE, les positions déjà ouvertes en BDD, les xStocks,
 les commodités et les tokens CEX, puis sélectionne les 15 meilleures opportunités
-selon la doctrine SSOT v4.3.0 :
-- Filtres Anti-Krach 24h, Anti-Chasing RSI 1H et Anti-Capitulation Funding
-- Calcul d'Alpha vs BTC (24h & 7j) et ATR(14j)
+selon la doctrine SSOT v4.3.1 :
+- Filtres Anti-Krach 24h, Anti-Hyper-Volatilité (ATR 14j > 25%), Anti-Listing récent (< 25j)
+- Anti-Chasing RSI 1H, Anti-Capitulation Funding et contrôle d'Alpha 7j vs BTC
 - Calibration Risk-Parity (perte max <= 25 €) avec niveaux USDT & EUR
 """
 
@@ -242,10 +242,11 @@ def fetch_coingecko_fallback_tickers(session):
 def fetch_token_tech_micro_metrics(
     session, candidate, btc_pnl_24h=0.0, btc_pnl_7d=0.0, usd_eur_rate=0.89, max_risk_eur=25.0
 ):
-    """Calcule RSI (1H, 4H, 1D), ATR 14j, Alpha 24h/7j, Funding 8h et plan Risk-Parity v4.3.0."""
+    """Calcule RSI (1H, 4H, 1D), ATR 14j, maturité listing, Alpha 24h/7j, Funding 8h et plan Risk-Parity v4.3.1."""
     sym = candidate["symbol"]
     inst_id = candidate["inst_id"]
     last_px = candidate["last_price"]
+    vol_usd = candidate["volume_24h_usd"]
     pnl_24h = candidate["pnl_24h_pct"]
     alpha_24h = pnl_24h - btc_pnl_24h
 
@@ -255,6 +256,7 @@ def fetch_token_tech_micro_metrics(
     atr_14d_pct = 8.0
     pnl_7d_pct = 0.0
     funding_8h = 0.01
+    listing_days_observed = 30
 
     # 1. Bougies 1H (Anti-Chasing)
     try:
@@ -276,11 +278,12 @@ def fetch_token_tech_micro_metrics(
     except Exception:
         pass
 
-    # 3. Bougies 1D (RSI 1D + ATR 14j + Perf 7j)
+    # 3. Bougies 1D (RSI 1D + ATR 14j + Perf 7j + Maturité cotation)
     try:
         r_1d = session.get(f"https://www.okx.com/api/v5/market/candles?instId={inst_id}&bar=1D&limit=30", timeout=3.5)
         if r_1d.status_code == 200:
             c1d = r_1d.json().get("data", [])
+            listing_days_observed = len(c1d)
             if len(c1d) >= 15:
                 chrono_1d = list(reversed(c1d))
                 closes_1d = [float(c[4]) for c in chrono_1d]
@@ -303,16 +306,22 @@ def fetch_token_tech_micro_metrics(
     except Exception:
         pass
 
-    # --- SCORING DOCTRINAL SSOT v4.3.0 (0 à 100) ---
+    # --- SCORING DOCTRINAL SSOT v4.3.1 (0 à 100) ---
     trade_plan = None
-    if pnl_24h <= -12.0:
+    if listing_days_observed < 25:
+        opportunity_type = f"🆕 LISTING RÉCENT (<25j : {listing_days_observed}j)"
+        score = 20.0
+    elif pnl_24h <= -12.0:
         opportunity_type = "⛔ VERROU ANTI-KRACH 24H"
         score = 15.0
+    elif atr_14d_pct > 25.0:
+        opportunity_type = f"🌪️ HYPER-VOLATILITÉ (ATR {atr_14d_pct:.0f}% > 25%)"
+        score = 22.0
     elif rsi_4h >= 65.0:
         opportunity_type = "⚠️ SURCHAUFFE RSI 4H"
         score = 25.0
     else:
-        is_dip_setup = (35.0 <= rsi_4h <= 52.0) and (rsi_1d <= 48.0)
+        is_dip_setup = (35.0 <= rsi_4h <= 52.0) and (rsi_1d <= 48.0) and (alpha_7d >= -8.0)
         is_momentum_setup = (50.0 <= rsi_4h < 65.0) and (alpha_24h >= 1.5) and (alpha_7d >= -2.0)
 
         if is_dip_setup and rsi_1h >= 55.0:
@@ -324,11 +333,14 @@ def fetch_token_tech_micro_metrics(
         elif is_momentum_setup:
             opportunity_type = "🚀 MOMENTUM ALPHA"
             rsi_score = 84.0 - abs(rsi_4h - 56.0) * 1.0
+        elif (35.0 <= rsi_4h <= 52.0) and (alpha_7d < -8.0):
+            opportunity_type = f"📉 SOUS-PERF. 7J (α 7j: {alpha_7d:+.1f}%)"
+            rsi_score = 42.0
         else:
             opportunity_type = "📉 CHUTE LIBRE (RSI 4H < 35)" if rsi_4h < 35.0 else "NEUTRE"
             rsi_score = 38.0
 
-        # Microstructure / Funding (25%)
+        # Pilier Microstructure / Funding (25%)
         if funding_8h > 0.03:
             funding_score = 20.0
         elif funding_8h < -0.04 and rsi_4h < 40.0:
@@ -338,9 +350,14 @@ def fetch_token_tech_micro_metrics(
         else:
             funding_score = 60.0
 
-        # Alpha Relatif 24h & 7j (30%)
+        # Pilier Alpha Relatif 24h & 7j (30%)
         alpha_score = max(10.0, min(95.0, 55.0 + (alpha_24h * 3.0) + (alpha_7d * 0.9)))
-        score = round(max(0.0, min(98.0, (0.45 * rsi_score) + (0.25 * funding_score) + (0.30 * alpha_score))), 1)
+
+        # Bonus / Malus profondeur de liquidité (carnet OKX)
+        liq_adj = 3.0 if vol_usd >= 25_000_000 else (-4.0 if vol_usd < 8_000_000 else 0.0)
+
+        raw_score = (0.45 * rsi_score) + (0.25 * funding_score) + (0.30 * alpha_score) + liq_adj
+        score = round(max(0.0, min(98.0, raw_score)), 1)
 
         # Calibration Risk-Parity (SL = 1.8x ATR 14j borné entre 14% et 17%)
         if last_px > 0 and score >= 70.0:
@@ -384,14 +401,14 @@ def fetch_token_tech_micro_metrics(
 
 
 def get_dynamic_speculative_candidates(top_n=15, min_volume_usd=4_000_000, force_refresh=False):
-    """Génère le Top 15 dynamique selon la doctrine SSOT v4.3.0 (cache 15 min)."""
+    """Génère le Top 15 dynamique selon la doctrine SSOT v4.3.1 (cache 15 min)."""
     global _DISCOVERY_CACHE
     now = time.time()
     if not force_refresh and (now - _DISCOVERY_CACHE["timestamp"]) < CACHE_TTL_SECONDS:
         if _DISCOVERY_CACHE["candidates"]:
             return _DISCOVERY_CACHE["candidates"], _DISCOVERY_CACHE["symbols"]
 
-    logging.info("🔍 Démarrage du Moteur de Découverte Dynamique (SSOT v4.3.0)...")
+    logging.info("🔍 Démarrage du Moteur de Découverte Dynamique (SSOT v4.3.1)...")
     session = get_http_session()
     exclusions = get_portfolio_exclusions()
     usd_eur_rate = get_usd_to_eur_rate(session)
@@ -445,7 +462,7 @@ def get_dynamic_speculative_candidates(top_n=15, min_volume_usd=4_000_000, force
 
 if __name__ == "__main__":
     print("=" * 130)
-    print("🚀 TEST MOTEUR DE DÉCOUVERTE DYNAMIQUE (SSOT v4.3.0 — RISK-PARITY, ALPHA 7J & ANTI-CHASING)")
+    print("🚀 TEST MOTEUR DE DÉCOUVERTE DYNAMIQUE (SSOT v4.3.1 — ANTI-VOLATILITÉ, ALPHA 7J & MATURITÉ)")
     print("=" * 130)
     candidates, symbols = get_dynamic_speculative_candidates(top_n=15, min_volume_usd=4_000_000, force_refresh=True)
     print(f"\n🎯 TOP {len(candidates)} CANDIDATS : {', '.join(symbols)}\n")
