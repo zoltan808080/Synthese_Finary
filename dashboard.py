@@ -1245,6 +1245,15 @@ if active_view == "📊 Positions Actives (Live & BTC)":
                 axis=1,
             )
 
+            df_display["Risque SL"] = df_display.apply(
+                lambda r: (
+                    -(r["Valeur Actuelle"] * (r["Marge SL"] / 100.0))
+                    if r["Marge SL"] > 0
+                    else 0.0
+                ),
+                axis=1,
+            )
+
             def style_pnl(val):
                 if pd.isna(val):
                     return ""
@@ -1282,6 +1291,9 @@ if active_view == "📊 Positions Actives (Live & BTC)":
 
                 sl_idx = row.index.get_loc("Stop-Loss")
                 marge_idx = row.index.get_loc("Marge SL")
+                risque_idx = row.index.get_loc("Risque SL")
+                if row["Risque SL"] < (-28.0 * curr_multiplier):
+                    styles[risque_idx] = "color: #ffa500; font-weight: bold;"
                 if sl > 0 and price > 0:
                     sl_dist_pct = ((price - sl) / price) * 100.0
                     if price <= sl:
@@ -1341,6 +1353,7 @@ if active_view == "📊 Positions Actives (Live & BTC)":
                 "TP2": f"{{:.4f}} {curr_symbol}",
                 "Stop-Loss": f"{{:.4f}} {curr_symbol}",
                 "Marge SL": "{:+.1f}%",
+                "Risque SL": f"{{:+,.2f}} {curr_symbol}",
             })
 
             st.dataframe(styler, width="stretch", hide_index=True)
@@ -1473,17 +1486,17 @@ if active_view == "📊 Positions Actives (Live & BTC)":
                 )
                 r_c1, r_c2, r_c3, r_c4 = st.columns(4)
 
-                if r_c1.button("-8% (Serré)", key="btn_sl_8"):
-                    st.session_state[state_key] = round(raw_entry * 0.92, 6)
-                    st.rerun()
-                if r_c2.button("-10% (Swing Std)", key="btn_sl_10"):
-                    st.session_state[state_key] = round(raw_entry * 0.90, 6)
-                    st.rerun()
-                if r_c3.button("-12% (Tactique)", key="btn_sl_12"):
+                if r_c1.button("-12% (Serré)", key="btn_sl_12"):
                     st.session_state[state_key] = round(raw_entry * 0.88, 6)
                     st.rerun()
-                if r_c4.button("-15% (Max)", key="btn_sl_15"):
+                if r_c2.button("-14% (ATR Bas)", key="btn_sl_14"):
+                    st.session_state[state_key] = round(raw_entry * 0.86, 6)
+                    st.rerun()
+                if r_c3.button("-15% (Swing v4.3)", key="btn_sl_15"):
                     st.session_state[state_key] = round(raw_entry * 0.85, 6)
+                    st.rerun()
+                if r_c4.button("-17% (ATR Haut)", key="btn_sl_17"):
+                    st.session_state[state_key] = round(raw_entry * 0.83, 6)
                     st.rerun()
 
                 e_col1, e_col2, e_col3 = st.columns(3)
@@ -1977,7 +1990,7 @@ elif active_view == "🔔 Centre d'Alertes":
                             amount_eur=cost_eur,
                             tp1_price=price_eur * 1.22,
                             tp2_price=price_eur * 1.50,
-                            sl_price=price_eur * 0.88,
+                            sl_price=price_eur * 0.85,
                             sl_type="invalidation",
                             btc_price_entry=btc_live_eur,
                         )
@@ -1987,7 +2000,7 @@ elif active_view == "🔔 Centre d'Alertes":
                         send_telegram_notify(
                             f"🎯 *TRADE SWING ONBOARDÉ VIA WEB*\n• **{d_sym}**"
                             f" ({disp_cost:,.2f} {curr_symbol} @ {disp_price:.4f}"
-                            f" {curr_symbol}) ajouté avec TP1 +22% / TP2 +50% / SL -12%."
+                            f" {curr_symbol}) ajouté avec TP1 +22% / TP2 +50% / SL -15% (Risk-Parity)."
                         )
                         st.success(
                             f"✅ Position {d_sym} intégrée avec succès au cockpit Swing !"
@@ -2923,20 +2936,32 @@ elif active_view == "🛠️ Administration & Monitoring":
 
             if candidates_admin:
                 st.markdown(f"**{len(candidates_admin)} pépites actuellement sélectionnées :** `{', '.join(symbols_admin)}`")
-                df_disc_admin = pd.DataFrame(candidates_admin)[
-                    ["symbol", "last_price", "volume_24h_usd", "pnl_24h_pct", "rsi_4h", "rsi_1d", "funding_8h_pct", "opportunity_type"]
+                _raw_df = pd.DataFrame(candidates_admin)
+                for _col_def, _val_def in [
+                    ("speculative_score", 0.0), ("pnl_7d_pct", 0.0), ("alpha_7d_pct", 0.0),
+                    ("rsi_1h", 50.0), ("atr_14d_pct", 8.0),
+                ]:
+                    if _col_def not in _raw_df.columns:
+                        _raw_df[_col_def] = _val_def
+                df_disc_admin = _raw_df[
+                    ["symbol", "speculative_score", "last_price", "volume_24h_usd", "pnl_24h_pct", "pnl_7d_pct", "alpha_7d_pct", "rsi_1h", "rsi_4h", "rsi_1d", "atr_14d_pct", "funding_8h_pct", "opportunity_type"]
                 ].copy()
                 df_disc_admin.columns = [
-                    "Symbole", "Prix ($)", "Volume 24h ($)", "Var 24h (%)", "RSI 4h", "RSI 1D", "Funding 8h (%)", "Profil Opportunité"
+                    "Symbole", "Score", "Prix ($)", "Vol 24h", "24h (%)", "7j (%)", "α 7j (%)", "RSI 1h", "RSI 4h", "RSI 1D", "ATR 14j", "Funding 8h", "Profil Opportunité"
                 ]
 
                 styled_disc = df_disc_admin.style.format({
+                    "Score": "{:.1f}",
                     "Prix ($)": lambda x: f"{x:.4f} $" if x < 10 else f"{x:.2f} $",
-                    "Volume 24h ($)": lambda x: f"{x/1e6:,.1f} M$",
-                    "Var 24h (%)": "{:+,.2f}%",
+                    "Vol 24h": lambda x: f"{x/1e6:,.1f} M$",
+                    "24h (%)": "{:+,.1f}%",
+                    "7j (%)": "{:+,.1f}%",
+                    "α 7j (%)": "{:+,.1f}%",
+                    "RSI 1h": "{:.1f}",
                     "RSI 4h": "{:.1f}",
                     "RSI 1D": "{:.1f}",
-                    "Funding 8h (%)": "{:+,.4f}%",
+                    "ATR 14j": "{:.1f}%",
+                    "Funding 8h": "{:+,.4f}%",
                 })
                 st.dataframe(styled_disc, width="stretch", hide_index=True)
             else:

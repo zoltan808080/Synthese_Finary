@@ -250,7 +250,7 @@ def send_alert_telegram(text, rec_id=None):
 
 def init_core_alerts_db():
     """Initialise la table locale de suivi anti-spam des alertes CORE."""
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=30.0)
     cursor = conn.cursor()
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS core_concentration_alerts (
@@ -266,7 +266,7 @@ def init_core_alerts_db():
 def should_send_core_alert(symbol: str, level: str) -> bool:
     """Détermine si l'alerte de concentration doit être émise (Anti-spam 24h & escalade)."""
     init_core_alerts_db()
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=30.0)
     cursor = conn.cursor()
     cursor.execute(
         "SELECT level, last_alerted FROM core_concentration_alerts WHERE symbol = ?",
@@ -298,7 +298,7 @@ def should_send_core_alert(symbol: str, level: str) -> bool:
 def record_core_alert(symbol: str, level: str):
     """Enregistre le niveau et l'horodatage de l'alerte CORE émise."""
     init_core_alerts_db()
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=30.0)
     cursor = conn.cursor()
     cursor.execute(
         """
@@ -315,7 +315,7 @@ def record_core_alert(symbol: str, level: str):
 def reset_core_alert_if_needed(symbol: str):
     """Réinitialise l'alerte si l'actif est redescendu sous le seuil d'alerte (<30%)."""
     init_core_alerts_db()
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=30.0)
     cursor = conn.cursor()
     cursor.execute(
         "DELETE FROM core_concentration_alerts WHERE symbol = ?",
@@ -490,7 +490,7 @@ def monitor_positions():
                     current_price,
                     pnl_pct,
                     alpha_vs_btc_pct,
-                    "ATTEINTE DE TP1 (x2)",
+                    "ATTEINTE DE TP1 (+22% Swing)",
                     tp1_price,
                 )
                 msg = (
@@ -515,12 +515,12 @@ def monitor_positions():
                     current_price,
                     pnl_pct,
                     alpha_vs_btc_pct,
-                    "ATTEINTE DE TP2 (x4)",
+                    "ATTEINTE DE TP2 (+50% Extension)",
                     tp2_price,
                 )
                 msg = (
                     "🎯 *🚀 ALERTE SWING : TP2 ATTEINT !*\n\n"
-                    f"Le token *{symbol}* ({exchange}) a atteint l'objectif x4 !\n"
+                    f"Le token *{symbol}* ({exchange}) a atteint son objectif TP2 (+50 %) !\n"
                     f"• Prix d'entrée : {price_entry:.4f} €\n"
                     f"• Prix actuel : *{current_price:.4f} €* ({pnl_pct:+.2f}%)\n"
                     f"• Alpha vs BTC : {alpha_vs_btc_pct:+.2f}%\n"
@@ -547,14 +547,18 @@ def monitor_positions():
                     "RUPTURE STOP-LOSS",
                     sl_price,
                 )
+                pnl_eur_est = amount_eur * (pnl_pct / 100.0)
+                usd_rate = get_usd_to_eur_rate() or 0.89
+                okx_usd = f" (~{current_price / usd_rate:.4f} $)" if "OKX" in str(exchange).upper() else ""
+                sl_usd = f" (~{sl_price / usd_rate:.4f} $)" if "OKX" in str(exchange).upper() else ""
                 msg = (
-                    "🛑 *ALERTE STOP-LOSS / INVALIDATION*\n\n"
+                    "🛑 *ALERTE STOP-LOSS / INVALIDATION (SSOT v4.3.0)*\n\n"
                     f"Le token *{symbol}* ({exchange}) a franchi son niveau"
                     f" d'invalidation ({sl_type}) !\n"
                     f"• Prix d'entrée : {price_entry:.4f} €\n"
-                    f"• Prix actuel : *{current_price:.4f} €* ({pnl_pct:+.2f}%)\n"
+                    f"• Prix actuel : *{current_price:.4f} €*{okx_usd} ({pnl_pct:+.2f}% | {pnl_eur_est:+.2f} €)\n"
                     f"• Alpha vs BTC : {alpha_vs_btc_pct:+.2f}%\n"
-                    f"• Seuil Invalidation : {sl_price:.4f} €\n\n"
+                    f"• Seuil Invalidation : {sl_price:.4f} €{sl_usd}\n\n"
                     f"🤖 *CONSEIL TACTIQUE IA* :\n{ai_advice}"
                 )
                 send_alert_telegram(msg, rec_id)

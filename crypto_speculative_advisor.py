@@ -510,18 +510,27 @@ def generate_crypto_speculative_report():
         btc_pnl = ((btc_live_eur - btc_entry) / btc_entry * 100.0) if btc_entry > 0 else 0.0
         alpha_btc = pnl_pct - btc_pnl
 
+        days_open = 0
+        if len(p) > 10 and p[10]:
+            try:
+                d_str = str(p[10]).strip()[:10]
+                days_open = max(0, (datetime.date.today() - datetime.date.fromisoformat(d_str)).days)
+            except Exception:
+                pass
+        is_fr = (step_val in ("TP1_DONE", "TP2_DONE")) or (sl_p >= entry_p and entry_p > 0)
         formatted_open_positions.append({
             "id": p_id,
             "symbole": sym,
             "exchange": exch,
+            "jours_detention": days_open,
             "valeur_actuelle_eur": round(val_cur, 2),
-            "prix_entree": round(entry_p, 4),
-            "prix_actuel": round(lp, 4),
+            "prix_entree_eur": round(entry_p, 4),
+            "prix_actuel_eur": round(lp, 4),
             "pnl_pct": round(pnl_pct, 2),
             "alpha_vs_btc_pct": round(alpha_btc, 2),
-            "tp1": round(tp1_p, 4),
-            "sl": round(sl_p, 4),
-            "etape": step_val,
+            "tp1_eur": round(tp1_p, 4),
+            "sl_eur": round(sl_p, 4),
+            "etape": "TP1_DONE (FREE RIDE ACTIF — NE PAS RECOMMANDER UNE NOUVELLE VENTE 50%)" if is_fr else "ENTRY",
         })
 
     # 2. Ingestion des catégories et liquidités globales
@@ -579,29 +588,30 @@ ACTIFS DÉTENUS EN POCHE CORE (INTERDICTION STRICTE ANTI-DOUBLON) :
 {core_summary}
 
 POSITIONS SPÉCULATIVES ACTIVES EN BDD (AVEC ALPHA VS BTC EN DIRECT) :
-{json.dumps(formatted_open_positions, indent=2, ensure_ascii=False)}
+{json.dumps(formatted_open_positions, separators=(",", ":"), ensure_ascii=False)}
 
 {macro_prompt_block}
 
 VIVIER DYNAMIQUE DU MARCHÉ ISSU DU SCREENER (TOP 15 LIQUIDES FILTRÉS HORS PORTEFEUILLE) :
-{json.dumps(dynamic_candidates, indent=2, ensure_ascii=False)}
+{json.dumps(dynamic_candidates, separators=(",", ":"), ensure_ascii=False)}
 
 {tech_micro_block}
 
-CONSIGNE FORMAT DE RÉPONSE JSON OBLIGATOIRE :
+CONSIGNE FORMAT DE RÉPONSE JSON OBLIGATOIRE (v4.3.0 — TOUS LES PRIX EN EUR POUR LA BDD) :
+Utilise impérativement les niveaux `trade_plan` (`entry_limit_eur`, `tp1_eur`, `tp2_eur`, `stop_loss_eur`, `allocation_eur`) dans le tableau `recommendations` (et affiche les équivalents USDT dans le texte Markdown pour les ordres OKX).
 {{
-  "report_markdown": "Texte Markdown riche rédigé selon le canevas strict (Synthèse Macro, Audit Positions, Screener Confluence et Tickets d'Ordres copiables)...",
+  "report_markdown": "Texte Markdown riche rédigé selon le canevas strict (Synthèse Macro, Audit Positions, Screener Confluence v4.3.0 et Tickets d'Ordres copiables avec prix USDT et EUR)...",
   "recommendations": [
     {{
       "symbol": "SYMBOLE_DETECTE",
       "exchange": "OKX",
       "price": 0.1234,
-      "amount_eur": 100.0,
+      "amount_eur": 160.0,
       "sell_symbol": "USDT",
-      "tp1_price": 0.2468,
-      "tp2_price": 0.4936,
-      "sl_price": 0.0864,
-      "sl_type": "invalidation"
+      "tp1_price": 0.1505,
+      "tp2_price": 0.1851,
+      "sl_price": 0.1049,
+      "sl_type": "atr_14d_invalidation"
     }}
   ]
 }}"""
@@ -628,19 +638,36 @@ CONSIGNE FORMAT DE RÉPONSE JSON OBLIGATOIRE :
         inline_keyboard = []
         for r in recs:
             sym_rec = r.get("symbol", "UNKNOWN").upper().strip()
+            exch_rec = r.get("exchange", "OKX")
             price = float(r.get("price", 0.0))
-            amt_eur = float(r.get("amount_eur", 100.0))
+            tp1_p = float(r.get("tp1_price") or (price * 1.22))
+            tp2_p = float(r.get("tp2_price") or (price * 1.50))
+            sl_p = float(r.get("sl_price") or (price * 0.85))
+            amt_eur = float(r.get("amount_eur", 160.0))
             sell_info = f" (via {r.get('sell_symbol')})" if r.get("sell_symbol") else ""
+
+            # Garde-fou anti-confusion USDT vs EUR : normalise en EUR si Gemini a fourni un prix USD sur OKX
+            live_eur = fetch_live_price(sym_rec, exch_rec) or 0.0
+            if live_eur > 0 and price > 0:
+                ratio_vs_live = price / live_eur
+                if 1.06 <= ratio_vs_live <= 1.22 and "OKX" in str(exch_rec).upper():
+                    conv = live_eur / price
+                    logging.info(f"💱 Normalisation USDT->EUR pour {sym_rec} (facteur {conv:.4f})")
+                    price = round(price * conv, 6)
+                    tp1_p = round(tp1_p * conv, 6)
+                    tp2_p = round(tp2_p * conv, 6)
+                    sl_p = round(sl_p * conv, 6)
 
             rec_id = add_recommendation(
                 symbol=sym_rec,
-                exchange=r.get("exchange", "OKX"),
+                exchange=exch_rec,
                 price=price,
                 amount_eur=amt_eur,
-                tp1_price=float(r.get("tp1_price", price * 2.0)),
-                tp2_price=float(r.get("tp2_price", price * 4.0)),
-                sl_price=float(r.get("sl_price", price * 0.70)),
-                sl_type=r.get("sl_type", "invalidation"),
+                tp1_price=tp1_p,
+                tp2_price=tp2_p,
+                sl_price=sl_p,
+                sl_type=r.get("sl_type", "atr_14d_invalidation"),
+                btc_price_entry=btc_live_eur,
             )
             inline_keyboard.append([
                 {
@@ -654,7 +681,7 @@ CONSIGNE FORMAT DE RÉPONSE JSON OBLIGATOIRE :
             ])
 
         header = (
-            "🎯 *RAPPORT CRYPTO SPÉCULATIF (19H) — v4.0.0*\n"
+            "🎯 *RAPPORT CRYPTO SPÉCULATIF (19H) — v4.3.0*\n"
             f"_Données du {datetime.date.today().strftime('%d/%m/%Y')} | Fear & Greed: {fng['value']}/100_\n"
             f"_🤖 Découverte Dynamique Marché ({len(dynamic_candidates)} actifs) | Modèle : `{used_model}`_\n\n"
         )
