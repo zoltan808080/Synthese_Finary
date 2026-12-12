@@ -2419,8 +2419,8 @@ elif active_view == "🤖 Assistant IA Pro":
                 "Exchange": _exch,
                 "Valeur_Actuelle_Marché_EUR": round(_val, 2),
                 "Montant_Investi_Initial_EUR": round(_amt, 2),
-                "Prix_Entree": round(_entry, 4),
-                "Prix_Actuel_Live": round(_lp, 4),
+                "Prix_Entree_EUR": round(_entry, 4),
+                "Prix_Actuel_Live_EUR": round(_lp, 4),
                 "PnL_Pct": round(_pnl_p, 2),
                 "Alpha_vs_BTC_Pct": round(_pnl_p - _btc_p, 2),
                 "Jours_Detention": _days,
@@ -2428,9 +2428,9 @@ elif active_view == "🤖 Assistant IA Pro":
                     "TP1_DONE (FREE RIDE ACTIF — NE PAS RECOMMANDER UNE NOUVELLE VENTE DE 50%)"
                     if is_free_ride else "ENTRY"
                 ),
-                "TP1": round(_tp1, 4),
-                "TP2": round(_tp2 if _tp2 > 0 else _entry * 1.50, 4),
-                "Stop_Loss": round(_sl, 4),
+                "TP1_EUR": round(_tp1, 4),
+                "TP2_EUR": round(_tp2 if _tp2 > 0 else _entry * 1.50, 4),
+                "Stop_Loss_EUR": round(_sl, 4),
             })
         return json.dumps(items, indent=2, ensure_ascii=False)
 
