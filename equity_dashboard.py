@@ -444,6 +444,24 @@ for line in finary_lines:
         val_ct_speculative += val
         dict_ct_speculative[line["name"]] = dict_ct_speculative.get(line["name"], 0.0) + val
 
+# Compléter val_ct_speculative avec les positions OPEN de speculative_equities absentes du flux Finary (latence sync LCL)
+_finary_seen_isins = {str(l.get("isin") or "").strip().upper() for l in finary_lines if l.get("isin")}
+_finary_seen_names = {str(l.get("name") or "").strip().upper() for l in finary_lines if l.get("name")}
+for _sr in _open_spec_pre:
+    _s_name = str(_sr[1] or "").strip()
+    _s_tick = str(_sr[2] or "").strip()
+    _s_isin = str(_sr[4] or "").strip().upper()
+    _s_entry = float(_sr[5] or 0.0)
+    _s_qty = float(_sr[6] or 0.0)
+    _s_amt = float(_sr[7] or 0.0)
+    if (_s_isin and _s_isin in _finary_seen_isins) or (_s_name.upper() in _finary_seen_names):
+        continue
+    _live_px = yahoo_metrics_map.get(_s_tick, {}).get("price", 0.0)
+    _fallback_val = (_s_qty * _live_px) if (_live_px > 0 and _s_qty > 0) else _s_amt
+    if _fallback_val > 0:
+        val_ct_speculative += _fallback_val
+        dict_ct_speculative[_s_name] = dict_ct_speculative.get(_s_name, 0.0) + _fallback_val
+
 brokerage_cash = cash_info.get("brokerage_cash", 656.14)
 arbitrable_savings = cash_info.get("arbitrable_savings", 3421.10)
 poudre_seche_bourse = brokerage_cash + arbitrable_savings
