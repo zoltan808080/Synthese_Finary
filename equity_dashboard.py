@@ -383,6 +383,10 @@ dict_mt_core = {}
 dict_ct_speculative = {}
 enriched_all_lines = []
 
+_play_isins_ssot = {str(r[4]).strip().upper() for r in _open_spec_pre if len(r) > 4 and r[4]}
+_play_names_ssot = {str(r[1]).strip().upper() for r in _open_spec_pre if r[1]}
+_play_names_ssot.update({"UBER TECH", "DASSAULT SYSTEMES", "DASSAULT SYSTÈMES", "PALANTIR"})
+
 for line in finary_lines:
     ak = line["asset_key"]
     meta = class_map.get(ak, {"bucket": "MT_CORE_ETF", "yahoo_ticker": "", "is_excluded": False})
@@ -390,6 +394,19 @@ for line in finary_lines:
         continue
 
     bucket = meta["bucket"]
+    _isin_u = str(line.get("isin") or "").strip().upper()
+    _name_u = str(line.get("name") or "").strip().upper()
+    if (_isin_u and _isin_u in _play_isins_ssot) or (_name_u in _play_names_ssot):
+        if bucket != "CT_SPECULATIVE":
+            bucket = "CT_SPECULATIVE"
+            upsert_asset_classification(
+                asset_key=ak,
+                name=line["name"],
+                account=line["account"],
+                isin=line.get("isin") or "",
+                yahoo_ticker=meta.get("yahoo_ticker", ""),
+                bucket="CT_SPECULATIVE",
+            )
     yticker = meta["yahoo_ticker"]
     ym = yahoo_metrics_map.get(yticker, {})
     val = line["value_eur"]
