@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """
-Moteur de Découverte Dynamique du Marché & Screener Spéculatif (SSOT v4.3.1).
+Moteur de Découverte Dynamique du Marché & Screener Spéculatif (SSOT v4.3.2).
 
 Scanne en temps réel les marchés liquides (OKX), filtre automatiquement
 les Majeures, la poche CORE, les positions déjà ouvertes en BDD, les xStocks,
 les commodités et les tokens CEX, puis sélectionne les 15 meilleures opportunités
-selon la doctrine SSOT v4.3.1 :
+selon la doctrine SSOT v4.3.2 :
 - Filtres Anti-Krach 24h, Anti-Hyper-Volatilité (ATR 14j > 25%), Anti-Listing récent (< 25j)
 - Anti-Chasing RSI 1H, Anti-Capitulation Funding et contrôle d'Alpha 7j vs BTC
 - Calibration Risk-Parity (perte max <= 25 €) avec niveaux USDT & EUR
@@ -211,7 +211,7 @@ def fetch_okx_europe_tradable_pairs(session):
     return tradable
 
 
-def fetch_okx_liquid_spot_tickers(session, min_volume_usd=4_000_000):
+def fetch_okx_liquid_spot_tickers(session, min_volume_usd=1_500_000):
     """
     Récupère les paires Spot liquides sur OKX en les filtrant strictement sur les actifs
     réellement négociables en France / EEE (OKX Europe MiCA : cotation USDC ou EUR).
@@ -280,7 +280,7 @@ def fetch_coingecko_fallback_tickers(session):
 def fetch_token_tech_micro_metrics(
     session, candidate, btc_pnl_24h=0.0, btc_pnl_7d=0.0, usd_eur_rate=0.89, max_risk_eur=25.0
 ):
-    """Calcule RSI (1H, 4H, 1D), ATR 14j, maturité listing, Alpha 24h/7j, Funding 8h et plan Risk-Parity v4.3.1."""
+    """Calcule RSI (1H, 4H, 1D), ATR 14j, maturité listing, Alpha 24h/7j, Funding 8h et plan Risk-Parity v4.3.2."""
     sym = candidate["symbol"]
     inst_id = candidate["inst_id"]
     last_px = candidate["last_price"]
@@ -344,7 +344,7 @@ def fetch_token_tech_micro_metrics(
     except Exception:
         pass
 
-    # --- SCORING DOCTRINAL SSOT v4.3.1 (0 à 100) ---
+    # --- SCORING DOCTRINAL SSOT v4.3.2 (0 à 100) ---
     trade_plan = None
     if listing_days_observed < 25:
         opportunity_type = f"🆕 LISTING RÉCENT (<25j : {listing_days_observed}j)"
@@ -359,12 +359,16 @@ def fetch_token_tech_micro_metrics(
         opportunity_type = "⚠️ SURCHAUFFE RSI 4H"
         score = 25.0
     else:
-        is_dip_setup = (35.0 <= rsi_4h <= 52.0) and (rsi_1d <= 48.0) and (alpha_7d >= -8.0)
+        confirmed_reversal = (rsi_1d <= 35.0) and (alpha_24h >= 3.0) and (alpha_7d >= -18.0)
+        is_dip_setup = (35.0 <= rsi_4h <= 52.0) and (rsi_1d <= 48.0) and (alpha_7d >= -8.0 or confirmed_reversal)
         is_momentum_setup = (50.0 <= rsi_4h < 65.0) and (alpha_24h >= 1.5) and (alpha_7d >= -2.0)
 
-        if is_dip_setup and rsi_1h >= 55.0:
-            opportunity_type = "⏳ REBOND 1H ÉTENDU (Attendre Pullback)"
-            rsi_score = 45.0
+        if is_dip_setup and rsi_1h > 68.0:
+            opportunity_type = "⏳ SURCHAUFFE 1H (>68 — Attendre Pullback)"
+            rsi_score = 48.0
+        elif is_dip_setup and rsi_1h >= 55.0:
+            opportunity_type = "🎯 REBOND SUPPORT (Buy Limit Pullback -2.5%)"
+            rsi_score = 74.0
         elif is_dip_setup:
             opportunity_type = "🎯 REBOND SUR SUPPORT (Dip Buyer)"
             rsi_score = 88.0 - abs(rsi_4h - 42.0) * 1.2
@@ -392,16 +396,16 @@ def fetch_token_tech_micro_metrics(
         alpha_score = max(10.0, min(95.0, 55.0 + (alpha_24h * 3.0) + (alpha_7d * 0.9)))
 
         # Bonus / Malus profondeur de liquidité (carnet OKX)
-        liq_adj = 3.0 if vol_usd >= 25_000_000 else (-4.0 if vol_usd < 8_000_000 else 0.0)
+        liq_adj = 3.0 if vol_usd >= 25_000_000 else (-5.0 if vol_usd < 4_000_000 else 0.0)
 
         raw_score = (0.45 * rsi_score) + (0.25 * funding_score) + (0.30 * alpha_score) + liq_adj
         score = round(max(0.0, min(98.0, raw_score)), 1)
 
         # Calibration Risk-Parity (SL = 1.8x ATR 14j borné entre 14% et 17%)
-        if last_px > 0 and score >= 70.0:
+        if last_px > 0 and score >= 68.0:
             sl_pct = round(max(14.0, min(17.0, atr_14d_pct * 1.8)), 1)
             alloc_eur = round(max_risk_eur / (sl_pct / 100.0), 2)
-            discount_pct = 0.02 if rsi_1h > 48.0 else 0.005
+            discount_pct = 0.025 if rsi_1h >= 55.0 else (0.015 if rsi_1h > 48.0 else 0.005)
             entry_usdt = round(last_px * (1.0 - discount_pct), 6)
             sl_usdt = round(entry_usdt * (1.0 - sl_pct / 100.0), 6)
             tp1_usdt = round(entry_usdt * 1.22, 6)
@@ -438,15 +442,15 @@ def fetch_token_tech_micro_metrics(
     return enriched
 
 
-def get_dynamic_speculative_candidates(top_n=15, min_volume_usd=4_000_000, force_refresh=False):
-    """Génère le Top 15 dynamique selon la doctrine SSOT v4.3.1 (cache 15 min)."""
+def get_dynamic_speculative_candidates(top_n=15, min_volume_usd=1_500_000, force_refresh=False):
+    """Génère le Top 15 dynamique selon la doctrine SSOT v4.3.2 (cache 15 min)."""
     global _DISCOVERY_CACHE
     now = time.time()
     if not force_refresh and (now - _DISCOVERY_CACHE["timestamp"]) < CACHE_TTL_SECONDS:
         if _DISCOVERY_CACHE["candidates"]:
             return _DISCOVERY_CACHE["candidates"], _DISCOVERY_CACHE["symbols"]
 
-    logging.info("🔍 Démarrage du Moteur de Découverte Dynamique (SSOT v4.3.1)...")
+    logging.info("🔍 Démarrage du Moteur de Découverte Dynamique (SSOT v4.3.2)...")
     session = get_http_session()
     exclusions = get_portfolio_exclusions()
     usd_eur_rate = get_usd_to_eur_rate(session)
@@ -500,9 +504,9 @@ def get_dynamic_speculative_candidates(top_n=15, min_volume_usd=4_000_000, force
 
 if __name__ == "__main__":
     print("=" * 130)
-    print("🚀 TEST MOTEUR DE DÉCOUVERTE DYNAMIQUE (SSOT v4.3.1 — ANTI-VOLATILITÉ, ALPHA 7J & MATURITÉ)")
+    print("🚀 TEST MOTEUR DE DÉCOUVERTE DYNAMIQUE (SSOT v4.3.2 — ANTI-VOLATILITÉ, ALPHA 7J & MATURITÉ)")
     print("=" * 130)
-    candidates, symbols = get_dynamic_speculative_candidates(top_n=15, min_volume_usd=4_000_000, force_refresh=True)
+    candidates, symbols = get_dynamic_speculative_candidates(top_n=15, min_volume_usd=1_500_000, force_refresh=True)
     print(f"\n🎯 TOP {len(candidates)} CANDIDATS : {', '.join(symbols)}\n")
     print(
         f"{'SYM':<7} | {'SCORE':<5} | {'PRIX ($)':<10} | {'24H':<7} | {'7J':<7} | "
