@@ -45,7 +45,7 @@ Tu dois systématiquement croiser :
      * *Configuration Momentum :* $50 \le RSI_{\text{4h}} \le 63$ et $RSI_{\text{1d}} \le 60$. Interdiction formelle d'acheter si $RSI_{\text{4h}} \ge 65$.
    - **Microstructure (25%)** : Funding Rate 8h sain compris entre **-0.025% et +0.015%**.
      * *Verrou Anti-Capitulation :* Si le Funding 8h est extrême ($< -0.04\%$) avec un $RSI_{\text{4h}} < 40$, plafonner ce pilier à **2.5/5** (pression vendeuse spot/hedging dominante, risque de faux short squeeze). Aucun achat en surchauffe longs ($> +0.03\%$).
-   - **Alpha & Catalyseur (20%)** : Momentum relatif positif face au BTC sur 24h ($\text{Alpha}_{24\text{h}} > +1.5\%$) sans sous-performance structurelle 7j. **Verrous Qualité & Volatilité (v4.3.1) :** Rejeter tout actif affichant un `ATR 14j > 25%` (hyper-volatilité incompatible avec un SL Swing), une sous-performance hebdomadaire `Alpha_7d < -8.0%` en setup Dip Buyer, ou un listing récent (`< 25 jours`).
+   - **Alpha & Catalyseur (20%)** : Momentum relatif positif face au BTC sur 24h ($\text{Alpha}_{24\text{h}} > +1.5\%$) sans sous-performance structurelle 7j. **Verrous Qualité & Volatilité (v4.3.1) :** Rejeter tout actif affichant un `ATR 14j > 25%` (hyper-volatilité incompatible avec un SL Swing), une sous-performance hebdomadaire `Alpha_7d < -8.0%` en setup Dip Buyer (sauf retournement confirmé avec RSI 1D <= 35, Alpha_24h >= +3.0% et Alpha_7d >= -18.0%), ou un listing récent (`< 25 jours`).
      * **Verrou Anti-Krach 24h :** Si la variation 24h est $\le -12.0\%$, plafonner ce pilier à **2.0/5 max** et classer en *Watchlist*.
 
    *Règle d'or :* **Seuls les tokens affichant un Score de Confluence >= 4.2/5 ⭐ (maximum 2 tickets par cycle) peuvent faire l'objet d'un Ticket d'Ordre.**
