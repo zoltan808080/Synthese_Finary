@@ -521,8 +521,16 @@ def compute_equity_4_pockets_breakdown(invest_data, cash_details):
         except Exception as e:
             logging.warning(f"⚠️ Erreur lecture equity_wealth.db : {e}")
 
-    salarial_kw = ["PEE", "PEG", "PERCO", "PERO", "EGEPARGNE", "EGÉPARGNE", "PROFIL EQUILIBRE", "LBPAM", "EDF"]
-    etf_core_kw = ["ETF", "WORLD", "CW8", "WPEA", "S&P", "500", "STOXX", "MSCI", "LYXOR", "AMUNDI", "ISHARES", "GOLD", "ETC", "PETIT PLACEMENT", "IAM ", "21SHARES"]
+    salarial_kw = [
+        "PEE", "PEG", "PERCO", "PERO", "EGEPARGNE", "EGÉPARGNE",
+        "PROFIL EQUILIBRE", "PROFIL 90", "PROFIL 50", "PROFIL 30",
+        "ECUREUIL", "ÉCUREUIL", "LBPAM", "EDF", "NATIXIS",
+    ]
+    etf_core_kw = [
+        "ETF", "WORLD", "CW8", "WPEA", "S&P", "500", "STOXX", "MSCI",
+        "LYXOR", "AMUNDI", "ISHARES", "GOLD", "ETC", "PETIT PLACEMENT",
+        "IAM ", "21SHARES", "R-CO", "ROUVIER", "THEMATICS", "BNP", "EASY",
+    ]
 
     val_lt = 0.0
     val_mt = 0.0
@@ -753,6 +761,7 @@ def compute_asset_allocation(kpis):
 
 
 def audit_equity_concentration(current_snap):
+    _salarial_excl = ("ECUREUIL", "ÉCUREUIL", "EGEPARGNE", "EGÉPARGNE", "PEE", "PERCO", "PERO", "PROFIL 90", "PROFIL EQUILIBRE")
     total_invest = current_snap.get("total_invest", 0.0)
     if total_invest <= 0:
         return []
@@ -1727,7 +1736,11 @@ CONSIGNES DE RÉDACTION :
 4. **📅 Agenda Financier & Catalyseurs Clés** :
    - Événements clés des 7 à 14 prochains jours pour les principales positions.
 
-Ne génère PAS les balises <html>, <head>, <body>, le conteneur principal ni le tableau des indices. Rends uniquement des blocs HTML propres."""
+RÈGLES STRICTES DE FORMATAGE & FIABILITÉ :
+- N'utilise JAMAIS de syntaxe LaTeX ($...$) dans le texte ou dans les balises <pre> (écris '> 10 k€' en texte brut).
+- Utilise les codes ISIN exacts : IE0002XZSH01 (WPEA) et FR0011550185 (ESE).
+- Ne cite une décision passée ou future de banque centrale (Fed, BCE) que si elle est formellement confirmée par tes résultats de recherche Web du jour ; n'extrapole jamais une réunion FOMC/BCE non vérifiée.
+- Ne génère PAS les balises <html>, <head>, <body>, le conteneur principal ni le tableau des indices. Rends uniquement des blocs HTML propres."""
 
     free_key = os.getenv("GEMINI_API_KEY_FREE", "").strip()
     free_client = genai.Client(api_key=free_key) if free_key else None
