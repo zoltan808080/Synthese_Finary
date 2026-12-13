@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-Cockpit Patrimonial Actions, ETF & Épargne Salariale — Streamlit App v2.1.0
-Évolutions v2.1.0 :
+Cockpit Patrimonial Actions, ETF & Épargne Salariale — Streamlit App v2.2.0
+Évolutions v2.2.0 :
 - Alignement doctrine Swing Trading 1-30j (TP1 +22%, TP2 +50%, SL -8%/-15%, Time-Stop 21j)
 - Correction édition TP2, affichage Jours de détention & statut TP1_DONE / Free Ride
 - Invalidation immédiate des caches lors de l'onboarding ou du reclassement (Onglet 4)
@@ -22,7 +22,7 @@ _ENV_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")
 load_dotenv(_ENV_PATH, override=True)
 
 st.set_page_config(
-    page_title="Cockpit Actions, ETF & Patrimoine (v2.1)",
+    page_title="Cockpit Actions, ETF & Patrimoine (v2.2)",
     page_icon="🏛️",
     layout="wide",
 )
@@ -225,7 +225,7 @@ def get_cached_finary_wealth_state():
             qty = float(item.get("quantity") or 0.0)
             pru = float(item.get("buying_price") or item.get("average_buying_price") or 0.0)
             val = float(item.get("current_value") or item.get("balance") or 0.0)
-            if val <= 0.5:
+            if name.strip().upper() in ("CASH", "ESPÈCES", "ESPECES") or val <= 0.5:
                 continue
             asset_key = f"{isin}_{acc_name}" if isin and isin != "N/A" else f"{name}_{acc_name}"
             raw_lines.append({
@@ -305,7 +305,7 @@ def extract_equity_proposals_from_text(text: str):
 # ==============================================================================
 # HEADER & SIDEBAR
 # ==============================================================================
-st.title("🏛️ Cockpit Actions, ETF & Patrimoine — Dashboard Analytics (v2.1.0)")
+st.title("🏛️ Cockpit Actions, ETF & Patrimoine — Dashboard Analytics (v2.2.0)")
 st.markdown(
     "*Pilotage par Poches (Socle Salarial LT / Cœur Indiciel MT / Spéculatif Swing 1–30j), Découverte Dynamique, Réconciliation Finary, Alertes Telegram & IA SSOT*"
 )
@@ -334,8 +334,8 @@ sal_data = wealth_state["sal_data"]
 classifications = get_cached_all_classifications()
 class_map = {c["asset_key"]: c for c in classifications}
 
-salarial_kw = ["PEE", "PEG", "PERCO", "PERO", "EGEPARGNE", "EGÉPARGNE", "PROFIL EQUILIBRE", "LBPAM", "EDF"]
-etf_core_kw = ["ETF", "WORLD", "CW8", "WPEA", "S&P", "500", "STOXX", "MSCI", "LYXOR", "AMUNDI", "ISHARES", "GOLD", "ETC", "PETIT PLACEMENT", "IAM ", "21SHARES"]
+salarial_kw = ["PEE", "PEG", "PERCO", "PERO", "EGEPARGNE", "EGÉPARGNE", "PROFIL EQUILIBRE", "PROFIL 90", "PROFIL 50", "ECUREUIL", "ÉCUREUIL", "NATIXIS", "LBPAM", "EDF"]
+etf_core_kw = ["ETF", "WORLD", "CW8", "WPEA", "S&P", "500", "STOXX", "MSCI", "LYXOR", "AMUNDI", "ISHARES", "GOLD", "ETC", "PETIT PLACEMENT", "IAM ", "21SHARES", "R-CO", "ROUVIER", "THEMATICS", "BNP", "EASY"]
 
 new_finary_lines = []
 for line in finary_lines:
@@ -364,7 +364,9 @@ if new_finary_lines:
     classifications = get_cached_all_classifications()
     class_map = {c["asset_key"]: c for c in classifications}
 
+_open_spec_pre = get_cached_open_speculative_equities()
 all_tickers = [c["yahoo_ticker"] for c in classifications if c["yahoo_ticker"]]
+all_tickers.extend([r[2] for r in _open_spec_pre if len(r) > 2 and r[2]])
 all_tickers.append("CW8.PA")
 yahoo_metrics_map = get_cached_yahoo_metrics(tuple(sorted(set(all_tickers))))
 
@@ -484,7 +486,7 @@ if _eq_selected == _EQ_NAV_LABELS[0]:
             Synthèse patrimoniale et allocation stratégique de vos actifs boursiers et salariaux :
             * **Boussole Macro Bourse :** Croisement en direct de l'indice de volatilité **VIX**, du **Taux 10 ans US (`^TNX`)** et de la tendance du **MSCI World (`CW8.PA`)** par rapport à sa moyenne mobile 200 jours (SMA 200).
             * **1. Socle Salarial & Retraite (`LT_SALARIAL`) :** PEG EDF, PERCO et PERO. Enveloppe sanctuarisée dédiée à la capture de l'abondement employeur et à l'horizon retraite.
-            * **2. Cœur Indiciel & Fonds (`MT_CORE_ETF`) :** ETF mondiaux/régionaux (CTO BoursoBank & LCL), ETC Or Physique et fonds Mon Petit Placement. Soumis à une **Vigie de surconcentration à 35 % max** par ligne.
+            * **2. Cœur Indiciel & Fonds (`MT_CORE_ETF`) :** ETF mondiaux/régionaux (PEA BoursoBank prioritaire, CTO BoursoBank & LCL), ETC Or Physique et fonds Mon Petit Placement. Soumis à une **Vigie de surconcentration à 35 % max** par ligne.
             * **3. Poche Spéculative 'Actions Chocs' (`CT_SPECULATIVE`) :** Titres vifs tactiques Swing 1–30j plafonnés à **6 % max** du portefeuille global, suivis avec PRU, TP1 (+22%), TP2 (+50%) et Stop-Loss.
             * **4. Poudre Sèche Bourse :** Espèces courtage (CTO LCL `0985W` + BoursoBank) + surplus du Livret A au-delà du matelas de sécurité sanctuarisé (**13 500 €**).
         """)
@@ -671,11 +673,13 @@ elif _eq_selected == _EQ_NAV_LABELS[1]:
 
         pnl_eur = curr_val - amt_eur
         pnl_pct = ((curr_val - amt_eur) / amt_eur * 100.0) if amt_eur > 0 else 0.0
-        alpha_cw8 = pnl_pct - cw8_24h_pct
+        cw8_pnl_pct = ((cw8_live_price - cw8_entry) / cw8_entry * 100.0) if (cw8_entry and cw8_entry > 0) else cw8_24h_pct
+        alpha_cw8 = pnl_pct - cw8_pnl_pct
         marge_sl = ((live_p - sl) / live_p * 100.0) if (live_p > 0 and sl > 0) else 0.0
+        risque_sl_eur = -(curr_val * (marge_sl / 100.0)) if marge_sl > 0 else 0.0
         hold_days = compute_holding_days(taken_at)
 
-        if sl > 0 and live_p <= sl:
+        if sl > 0 and (live_p < sl or (live_p == sl and step not in ("TP1_DONE", "TP2_DONE"))):
             statut = "🔴 SL TOUCHÉ"
         elif sl > 0 and live_p <= sl * 1.05:
             statut = "🛑 SL FRÔLÉ"
@@ -709,6 +713,7 @@ elif _eq_selected == _EQ_NAV_LABELS[1]:
             "TP2": tp2 if tp2 > 0 else round(entry_p * 1.50, 2),
             "Stop-Loss": sl,
             "Marge SL": marge_sl,
+            "Risque SL (€)": risque_sl_eur,
             "Statut": statut,
         })
 
@@ -719,7 +724,8 @@ elif _eq_selected == _EQ_NAV_LABELS[1]:
         sc1, sc2, sc3, sc4 = st.columns(4)
         sc1.metric("Capital Engagé (PRU)", f"{tot_spec_invested:,.2f} €")
         sc2.metric("Valorisation Live Poche Play", f"{tot_spec_current:,.2f} €", delta=f"{spec_pnl_eur:+,.2f} € ({spec_pnl_pct:+.2f}%)")
-        sc3.metric("Poids dans Portefeuille Actions", f"{pct_ct:.2f} %", delta="Conforme (≤ 6%)" if pct_ct <= 6.0 else "Dépassement Cap 6%", delta_color="normal" if pct_ct <= 6.0 else "inverse")
+        _play_weight_pct = (tot_spec_current / total_equity_portfolio * 100.0) if total_equity_portfolio > 0 else pct_ct
+        sc3.metric("Poids dans Portefeuille Actions", f"{_play_weight_pct:.2f} %", delta="Conforme (≤ 6%)" if _play_weight_pct <= 6.0 else "Dépassement Cap 6%", delta_color="normal" if _play_weight_pct <= 6.0 else "inverse")
         sc4.metric("Lignes Actives Play", f"{len(enriched_spec)} actions")
 
         df_spec = pd.DataFrame(enriched_spec)
@@ -747,6 +753,7 @@ elif _eq_selected == _EQ_NAV_LABELS[1]:
             "TP2": "{:.2f} €",
             "Stop-Loss": "{:.2f} €",
             "Marge SL": "{:+.1f}%",
+            "Risque SL (€)": "{:+,.2f} €",
         })
         st.dataframe(styler_spec, use_container_width=True, hide_index=True)
 
@@ -1088,10 +1095,16 @@ elif _eq_selected == _EQ_NAV_LABELS[3]:
                         i_vals = [c_map[col] for col in i_cols]
                         c.execute(f"INSERT INTO closed_equity_trades ({', '.join(i_cols)}) VALUES ({', '.join(['?']*len(i_vals))})", i_vals)
 
-                    c.execute(
-                        "UPDATE speculative_equities SET quantity = ?, price_entry = ?, amount_eur = ?, step = ? WHERE id = ?",
-                        (disc["adjusted_qty"], disc["adjusted_pru"], disc["adjusted_amount_eur"], new_step, d_id),
-                    )
+                    if new_step == "TP1_DONE":
+                        c.execute(
+                            "UPDATE speculative_equities SET quantity = ?, price_entry = ?, amount_eur = ?, step = ?, sl_price = MAX(sl_price, ?) WHERE id = ?",
+                            (disc["adjusted_qty"], disc["adjusted_pru"], disc["adjusted_amount_eur"], new_step, disc["adjusted_pru"], d_id),
+                        )
+                    else:
+                        c.execute(
+                            "UPDATE speculative_equities SET quantity = ?, price_entry = ?, amount_eur = ?, step = ? WHERE id = ?",
+                            (disc["adjusted_qty"], disc["adjusted_pru"], disc["adjusted_amount_eur"], new_step, d_id),
+                        )
                     conn.commit()
                     conn.close()
                     get_cached_open_speculative_equities.clear()
@@ -1436,15 +1449,22 @@ elif _eq_selected == _EQ_NAV_LABELS[5]:
 
         if st.button("💾 Sauvegarder le Mapping des Poches & Tickers", type="primary"):
             rows_snapshot = edited_df.to_dict(orient="records")
+            orig_map = {c["asset_key"]: c for c in classifications}
             for r in rows_snapshot:
-                upsert_asset_classification(
-                    asset_key=r["asset_key"],
-                    name=r["name"],
-                    account=r["account"],
-                    isin=str(r["isin"] or "").strip(),
-                    yahoo_ticker=str(r["yahoo_ticker"] or "").strip(),
-                    bucket=r["bucket"],
-                )
+                o = orig_map.get(r["asset_key"], {})
+                if (
+                    str(r["isin"] or "").strip() != str(o.get("isin") or "").strip()
+                    or str(r["yahoo_ticker"] or "").strip() != str(o.get("yahoo_ticker") or "").strip()
+                    or r["bucket"] != o.get("bucket")
+                ):
+                    upsert_asset_classification(
+                        asset_key=r["asset_key"],
+                        name=r["name"],
+                        account=r["account"],
+                        isin=str(r["isin"] or "").strip(),
+                        yahoo_ticker=str(r["yahoo_ticker"] or "").strip(),
+                        bucket=r["bucket"],
+                    )
 
             conn_sync = get_connection()
             cur_sync = conn_sync.cursor()
