@@ -412,23 +412,18 @@ def extract_finary_cash_and_savings(invest_data, holdings_data=None):
     savings_details = []
 
     res_inv = invest_data.get("result", invest_data) if isinstance(invest_data, dict) else {}
-    _open_play_isins = set()
-    _open_play_names = set()
+    _open_play_isins, _open_play_names = set(), set()
     try:
         from equity_db_manager import get_open_speculative_equities, get_all_classifications
         for _r in get_open_speculative_equities():
-            if _r[1]:
-                _open_play_names.add(str(_r[1]).strip().upper())
-            if len(_r) > 4 and _r[4]:
-                _open_play_isins.add(str(_r[4]).strip().upper())
+            if _r[1]: _open_play_names.add(str(_r[1]).strip().upper())
+            if len(_r) > 4 and _r[4]: _open_play_isins.add(str(_r[4]).strip().upper())
         for _c in get_all_classifications():
-            if _c.get("bucket") == "CT_SPECULATIVE":
-                _open_play_names.add(str(_c["name"]).strip().upper())
-                if _c.get("isin"):
-                    _open_play_isins.add(str(_c["isin"]).strip().upper())
+            if _c.get('bucket') == 'CT_SPECULATIVE':
+                _open_play_names.add(str(_c['name']).strip().upper())
+                if _c.get('isin'): _open_play_isins.add(str(_c['isin']).strip().upper())
     except Exception:
         pass
-
     for acc in res_inv.get("accounts", []):
         acc_name = acc.get("name", "Courtage")
         explicit_cash = float(acc.get("cash_balance") or acc.get("buying_power") or acc.get("available_cash") or 0.0)
@@ -584,9 +579,9 @@ def compute_equity_4_pockets_breakdown(invest_data, cash_details):
             else:
                 upper_ctx = f"{acc_name} {name}".upper()
                 if (isin.upper() in _open_play_isins or name.upper() in _open_play_names):
-                pockets["ct_speculative"]["val"] += val
-                continue
-            if any(k in upper_ctx for k in salarial_kw):
+                    pockets["ct_speculative"]["val"] += val
+                    continue
+                if any(k in upper_ctx for k in salarial_kw):
                     bucket = "LT_SALARIAL"
                 elif any(k in upper_ctx for k in etf_core_kw):
                     bucket = "MT_CORE_ETF"
