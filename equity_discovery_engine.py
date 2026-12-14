@@ -163,7 +163,7 @@ def _fetch_sbf120_and_nasdaq100() -> dict:
 
     # 2. Nasdaq-100 sur Wikipedia EN (détection par colonne ou motif de ticker)
     try:
-        for df in _fetch_wiki_tables_via_api("en", "Nasdaq-100", headers):
+        for df in _fetch_wiki_tables_via_api("en", "List_of_Nasdaq-100_companies", headers):
             if len(df) < 80:
                 continue
             t_col = next((c for c in df.columns if any(k in str(c).lower() for k in ("ticker", "symbol"))), None)
