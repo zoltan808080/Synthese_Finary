@@ -125,7 +125,7 @@ def _clean_ticker(raw_val: str, is_eu: bool) -> str:
 
 def _fetch_wiki_tables_via_api(lang: str, page_title: str, headers: dict) -> list:
     api_url = f"https://{lang}.wikipedia.org/w/api.php"
-    params = {"action": "parse", "page": page_title, "prop": "text", "format": "json"}
+    params = {"action": "parse", "page": page_title, "prop": "text", "redirects": 1, "format": "json"}
     resp = requests.get(api_url, params=params, headers=headers, timeout=15)
     resp.raise_for_status()
     html_content = resp.json().get("parse", {}).get("text", {}).get("*", "")
