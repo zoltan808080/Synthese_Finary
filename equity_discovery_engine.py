@@ -70,58 +70,70 @@ _CACHE = {"ts": 0.0, "data": None}
 CACHE_TTL_SEC = 900  # 15 minutes
 
 
-def _fetch_sbf120_and_nasdaq100() -> dict:
-    """Récupère les composants SBF 120 et Nasdaq-100 via Wikipedia et normalise les tickers Yahoo."""
-    headers = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) EquityDiscoveryBot/2.1"}
-    universe = {}
+def _clean_ticker(raw_val: str, is_eu: bool) -> str:
+    s = re.sub(r"\[.*?\]", "", str(raw_val)).strip().upper()
+    s = re.sub(r"^(EURONEXT|EPA|NASDAQ|NYSE)\s*:\s*", "", s)
+    s = re.sub(r"\s+", "", s)
+    if not s or s in ("NAN", "NONE", "-") or len(s) > 12:
+        return ""
+    if is_eu:
+        return s if "." in s else f"{s}.PA"
+    return s.replace(".", "-")
 
-    # 1. SBF 120 (Euronext Paris)
-    try:
-        resp_fr = requests.get("https://en.wikipedia.org/wiki/SBF_120", headers=headers, timeout=12)
-        resp_fr.raise_for_status()
-        tables_fr = pd.read_html(io.StringIO(resp_fr.text))
-        for df in tables_fr:
-            cols = [str(c).strip().lower() for c in df.columns]
-            t_col = next((c for c in df.columns if str(c).strip().lower() in ("ticker", "symbol", "code", "mnémo")), None)
-            n_col = next((c for c in df.columns if str(c).strip().lower() in ("company", "name", "entreprise", "société")), None)
-            if t_col is not None and len(df) >= 80:
-                for _, row in df.iterrows():
-                    raw_t = str(row[t_col]).strip().upper()
-                    raw_t = re.sub(r"\s+", "", raw_t)
-                    if not raw_t or raw_t == "NAN" or len(raw_t) > 12:
-                        continue
-                    yticker = raw_t if "." in raw_t else f"{raw_t}.PA"
-                    comp_name = str(row[n_col]).strip() if n_col is not None else yticker
-                    universe[yticker] = f"{comp_name} (SBF 120)"
+
+def _fetch_sbf120_and_nasdaq100() -> dict:
+    """Récupère les composants SBF 120 (FR/EN) et Nasdaq-100 via Wikipedia et normalise les tickers Yahoo."""
+    headers = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) EquityDiscoveryBot/2.1"}
+    eu_universe = {}
+    us_universe = {}
+
+    # 1. SBF 120 (Euronext Paris — test FR puis EN)
+    for url_fr in ("https://fr.wikipedia.org/wiki/SBF_120", "https://en.wikipedia.org/wiki/SBF_120"):
+        try:
+            resp_fr = requests.get(url_fr, headers=headers, timeout=12)
+            resp_fr.raise_for_status()
+            for df in pd.read_html(io.StringIO(resp_fr.text)):
+                if len(df) < 35:
+                    continue
+                t_col = next((c for c in df.columns if any(k in str(c).lower() for k in ("ticker", "symbol", "symbole", "code", "mnémo", "mnemo"))), None)
+                n_col = next((c for c in df.columns if any(k in str(c).lower() for k in ("company", "name", "entreprise", "société", "societe", "nom", "valeur"))), None)
+                if t_col is not None and n_col is not None:
+                    for _, row in df.iterrows():
+                        ytk = _clean_ticker(row[t_col], is_eu=True)
+                        if ytk and re.match(r"^[A-Z0-9]{1,8}\.[A-Z]{2}$", ytk):
+                            comp = re.sub(r"\[.*?\]", "", str(row[n_col])).strip()
+                            eu_universe[ytk] = f"{comp} (SBF 120)"
+            if len(eu_universe) >= 80:
                 break
-    except Exception as e:
-        print(f"⚠️ Fallback SBF 120 ({e})")
+        except Exception as e:
+            print(f"⚠️ Lecture SBF 120 ({url_fr}) : {e}")
 
     # 2. Nasdaq-100 (US)
     try:
         resp_us = requests.get("https://en.wikipedia.org/wiki/Nasdaq-100", headers=headers, timeout=12)
         resp_us.raise_for_status()
-        tables_us = pd.read_html(io.StringIO(resp_us.text))
-        for df in tables_us:
-            t_col = next((c for c in df.columns if str(c).strip().lower() in ("ticker", "symbol")), None)
-            n_col = next((c for c in df.columns if str(c).strip().lower() in ("company", "security", "name")), None)
-            if t_col is not None and len(df) >= 80:
+        for df in pd.read_html(io.StringIO(resp_us.text)):
+            if len(df) < 80:
+                continue
+            t_col = next((c for c in df.columns if any(k in str(c).lower() for k in ("ticker", "symbol"))), None)
+            n_col = next((c for c in df.columns if any(k in str(c).lower() for k in ("company", "security", "name"))), None)
+            if t_col is not None and n_col is not None:
                 for _, row in df.iterrows():
-                    raw_t = str(row[t_col]).strip().upper().replace(".", "-")
-                    if not raw_t or raw_t == "NAN" or len(raw_t) > 8:
-                        continue
-                    comp_name = str(row[n_col]).strip() if n_col is not None else raw_t
-                    universe[raw_t] = f"{comp_name} (Nasdaq-100)"
-                break
+                    ytk = _clean_ticker(row[t_col], is_eu=False)
+                    if ytk and re.match(r"^[A-Z0-9-]{1,6}$", ytk):
+                        comp = re.sub(r"\[.*?\]", "", str(row[n_col])).strip()
+                        us_universe[ytk] = f"{comp} (Nasdaq-100)"
+                if len(us_universe) >= 80:
+                    break
     except Exception as e:
-        print(f"⚠️ Fallback Nasdaq-100 ({e})")
+        print(f"⚠️ Lecture Nasdaq-100 : {e}")
 
-    # Fusion avec le socle de secours pour garantir une couverture minimale
-    if len(universe) < 100:
-        merged = dict(FALLBACK_SPECULATIVE_UNIVERSE)
-        merged.update(universe)
-        return merged
-    return universe
+    print(f"📡 Extraction Wikipedia : {len(eu_universe)} valeurs SBF 120 | {len(us_universe)} valeurs Nasdaq-100")
+
+    merged = dict(FALLBACK_SPECULATIVE_UNIVERSE)
+    merged.update(eu_universe)
+    merged.update(us_universe)
+    return merged
 
 
 def load_speculative_universe(force_refresh_index: bool = False) -> dict:
