@@ -72,7 +72,7 @@ CACHE_TTL_SEC = 900  # 15 minutes
 
 def _clean_ticker(raw_val: str, is_eu: bool) -> str:
     s = re.sub(r"\[.*?\]", "", str(raw_val)).strip().upper()
-    s = re.sub(r"^(EURONEXT|EPA|NASDAQ|NYSE)\s*:\s*", "", s)
+    s = re.sub(r"^(EURONEXT|EPA|NASDAQ|NYSE|XPAR)\s*:\s*", "", s)
     s = re.sub(r"\s+", "", s)
     if not s or s in ("NAN", "NONE", "-") or len(s) > 12:
         return ""
@@ -81,19 +81,32 @@ def _clean_ticker(raw_val: str, is_eu: bool) -> str:
     return s.replace(".", "-")
 
 
+def _fetch_wiki_tables_via_api(lang: str, page_title: str, headers: dict) -> list:
+    api_url = f"https://{lang}.wikipedia.org/w/api.php"
+    params = {"action": "parse", "page": page_title, "prop": "text", "format": "json"}
+    resp = requests.get(api_url, params=params, headers=headers, timeout=15)
+    resp.raise_for_status()
+    html_content = resp.json().get("parse", {}).get("text", {}).get("*", "")
+    if not html_content:
+        return []
+    tables = pd.read_html(io.StringIO(html_content))
+    for df in tables:
+        if isinstance(df.columns, pd.MultiIndex):
+            df.columns = [" ".join(str(x) for x in col if "Unnamed" not in str(x)).strip() for col in df.columns]
+    return tables
+
+
 def _fetch_sbf120_and_nasdaq100() -> dict:
-    """Récupère les composants SBF 120 (FR/EN) et Nasdaq-100 via Wikipedia et normalise les tickers Yahoo."""
-    headers = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) EquityDiscoveryBot/2.1"}
+    """Récupère les composants SBF 120 (via CAC 40/Next 20/Mid 60 FR) et Nasdaq-100 (EN) via l'API Wikipedia."""
+    headers = {"User-Agent": "SyntheseFinaryDashboard/2.1 (Python/requests; personal-portfolio-tracker)"}
     eu_universe = {}
     us_universe = {}
 
-    # 1. SBF 120 (Euronext Paris — test FR puis EN)
-    for url_fr in ("https://fr.wikipedia.org/wiki/SBF_120", "https://en.wikipedia.org/wiki/SBF_120"):
+    # 1. Composants SBF 120 sur Wikipedia FR (SBF_120 + sous-indices CAC 40 / Next 20 / Mid 60)
+    for page_fr in ("SBF_120", "CAC_40", "CAC_Next_20", "CAC_Mid_60"):
         try:
-            resp_fr = requests.get(url_fr, headers=headers, timeout=12)
-            resp_fr.raise_for_status()
-            for df in pd.read_html(io.StringIO(resp_fr.text)):
-                if len(df) < 35:
+            for df in _fetch_wiki_tables_via_api("fr", page_fr, headers):
+                if len(df) < 15:
                     continue
                 t_col = next((c for c in df.columns if any(k in str(c).lower() for k in ("ticker", "symbol", "symbole", "code", "mnémo", "mnemo"))), None)
                 n_col = next((c for c in df.columns if any(k in str(c).lower() for k in ("company", "name", "entreprise", "société", "societe", "nom", "valeur"))), None)
@@ -103,16 +116,12 @@ def _fetch_sbf120_and_nasdaq100() -> dict:
                         if ytk and re.match(r"^[A-Z0-9]{1,8}\.[A-Z]{2}$", ytk):
                             comp = re.sub(r"\[.*?\]", "", str(row[n_col])).strip()
                             eu_universe[ytk] = f"{comp} (SBF 120)"
-            if len(eu_universe) >= 80:
-                break
         except Exception as e:
-            print(f"⚠️ Lecture SBF 120 ({url_fr}) : {e}")
+            print(f"⚠️ API Wikipedia FR ({page_fr}) : {e}")
 
-    # 2. Nasdaq-100 (US)
+    # 2. Nasdaq-100 sur Wikipedia EN
     try:
-        resp_us = requests.get("https://en.wikipedia.org/wiki/Nasdaq-100", headers=headers, timeout=12)
-        resp_us.raise_for_status()
-        for df in pd.read_html(io.StringIO(resp_us.text)):
+        for df in _fetch_wiki_tables_via_api("en", "Nasdaq-100", headers):
             if len(df) < 80:
                 continue
             t_col = next((c for c in df.columns if any(k in str(c).lower() for k in ("ticker", "symbol"))), None)
@@ -126,9 +135,9 @@ def _fetch_sbf120_and_nasdaq100() -> dict:
                 if len(us_universe) >= 80:
                     break
     except Exception as e:
-        print(f"⚠️ Lecture Nasdaq-100 : {e}")
+        print(f"⚠️ API Wikipedia EN (Nasdaq-100) : {e}")
 
-    print(f"📡 Extraction Wikipedia : {len(eu_universe)} valeurs SBF 120 | {len(us_universe)} valeurs Nasdaq-100")
+    print(f"📡 Extraction API Wikipedia : {len(eu_universe)} valeurs SBF 120 | {len(us_universe)} valeurs Nasdaq-100")
 
     merged = dict(FALLBACK_SPECULATIVE_UNIVERSE)
     merged.update(eu_universe)
