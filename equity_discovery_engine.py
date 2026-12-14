@@ -25,6 +25,7 @@ _UNIVERSE_CACHE_FILE = os.path.join(_BASE_DIR, "config", "equity_universe.json")
 UNIVERSE_TTL_SEC = 7 * 86400  # Rafraîchissement de la composition SBF 120 / Nasdaq-100 tous les 7 jours
 
 FALLBACK_SPECULATIVE_UNIVERSE = {
+    # --- Euronext Paris : CAC Next 20 & CAC Mid 60 (SBF 120) ---
     "SOI.PA": "Soitec (SBF 120)",
     "STMPA.PA": "STMicroelectronics (SBF 120)",
     "CAP.PA": "Capgemini (SBF 120)",
@@ -41,6 +42,47 @@ FALLBACK_SPECULATIVE_UNIVERSE = {
     "UBI.PA": "Ubisoft (SBF 120)",
     "ATE.PA": "Alten (SBF 120)",
     "AF.PA": "Air France-KLM (SBF 120)",
+    "AC.PA": "Accor (SBF 120)",
+    "AKE.PA": "Arkema (SBF 120)",
+    "BIM.PA": "bioMérieux (SBF 120)",
+    "BOL.PA": "Bolloré (SBF 120)",
+    "EN.PA": "Bouygues (SBF 120)",
+    "EDEN.PA": "Edenred (SBF 120)",
+    "EL.PA": "EssilorLuxottica (SBF 120)",
+    "ENGI.PA": "Engie (SBF 120)",
+    "ERA.PA": "Eramet (SBF 120)",
+    "FGR.PA": "Eiffage (SBF 120)",
+    "GFC.PA": "Gecina (SBF 120)",
+    "GET.PA": "Getlink (SBF 120)",
+    "GTT.PA": "GTT (SBF 120)",
+    "IPN.PA": "Ipsen (SBF 120)",
+    "DEC.PA": "JCDecaux (SBF 120)",
+    "LI.PA": "Klépierre (SBF 120)",
+    "LR.PA": "Legrand (SBF 120)",
+    "OR.PA": "L'Oréal (SBF 120)",
+    "MC.PA": "LVMH (SBF 120)",
+    "ML.PA": "Michelin (SBF 120)",
+    "NEX.PA": "Nexans (SBF 120)",
+    "NK.PA": "Imerys (SBF 120)",
+    "RI.PA": "Pernod Ricard (SBF 120)",
+    "PUB.PA": "Publicis Groupe (SBF 120)",
+    "RCO.PA": "Rémy Cointreau (SBF 120)",
+    "RMS.PA": "Hermès International (SBF 120)",
+    "RUI.PA": "Rubis (SBF 120)",
+    "SGO.PA": "Saint-Gobain (SBF 120)",
+    "SK.PA": "SEB (SBF 120)",
+    "GLE.PA": "Société Générale (SBF 120)",
+    "BNP.PA": "BNP Paribas (SBF 120)",
+    "ACA.PA": "Crédit Agricole (SBF 120)",
+    "SW.PA": "Sodexo (SBF 120)",
+    "SOLB.BR": "Solvay (SBF 120)",
+    "TE.PA": "Technip Energies (SBF 120)",
+    "TFI.PA": "TF1 (SBF 120)",
+    "URW.PA": "Unibail-Rodamco-Westfield (SBF 120)",
+    "VIE.PA": "Veolia Environnement (SBF 120)",
+    "VIRP.PA": "Virbac (SBF 120)",
+    "VIV.PA": "Vivendi (SBF 120)",
+    # --- Socle US de secours (complété dynamiquement par Nasdaq-100) ---
     "PLTR": "Palantir Technologies (Nasdaq-100)",
     "CRWD": "CrowdStrike (Nasdaq-100)",
     "PANW": "Palo Alto Networks (Nasdaq-100)",
@@ -119,18 +161,26 @@ def _fetch_sbf120_and_nasdaq100() -> dict:
         except Exception as e:
             print(f"⚠️ API Wikipedia FR ({page_fr}) : {e}")
 
-    # 2. Nasdaq-100 sur Wikipedia EN
+    # 2. Nasdaq-100 sur Wikipedia EN (détection par colonne ou motif de ticker)
     try:
         for df in _fetch_wiki_tables_via_api("en", "Nasdaq-100", headers):
             if len(df) < 80:
                 continue
             t_col = next((c for c in df.columns if any(k in str(c).lower() for k in ("ticker", "symbol"))), None)
             n_col = next((c for c in df.columns if any(k in str(c).lower() for k in ("company", "security", "name"))), None)
-            if t_col is not None and n_col is not None:
+            # Fallback si les en-têtes sont atypiques : colonne contenant >= 70 tickers US valides
+            if t_col is None:
+                for c in df.columns:
+                    valid_cnt = sum(1 for v in df[c] if re.match(r"^[A-Z]{1,5}(\.[A-Z])?$", str(v).strip()))
+                    if valid_cnt >= 70:
+                        t_col = c
+                        n_col = next((oc for oc in df.columns if oc != c), c)
+                        break
+            if t_col is not None:
                 for _, row in df.iterrows():
                     ytk = _clean_ticker(row[t_col], is_eu=False)
                     if ytk and re.match(r"^[A-Z0-9-]{1,6}$", ytk):
-                        comp = re.sub(r"\[.*?\]", "", str(row[n_col])).strip()
+                        comp = re.sub(r"\[.*?\]", "", str(row[n_col])).strip() if n_col is not None else ytk
                         us_universe[ytk] = f"{comp} (Nasdaq-100)"
                 if len(us_universe) >= 80:
                     break
