@@ -82,15 +82,34 @@ FALLBACK_SPECULATIVE_UNIVERSE = {
     "VIE.PA": "Veolia Environnement (SBF 120)",
     "VIRP.PA": "Virbac (SBF 120)",
     "VIV.PA": "Vivendi (SBF 120)",
-    # --- Socle US de secours (complété dynamiquement par Nasdaq-100) ---
-    "PLTR": "Palantir Technologies (Nasdaq-100)",
-    "CRWD": "CrowdStrike (Nasdaq-100)",
-    "PANW": "Palo Alto Networks (Nasdaq-100)",
-    "ARM": "Arm Holdings (Nasdaq-100)",
-    "SMCI": "Super Micro Computer (Nasdaq-100)",
-    "TSLA": "Tesla Inc (Nasdaq-100)",
-    "UBER": "Uber Technologies (US)",
-    "NFLX": "Netflix Inc (Nasdaq-100)",
+    # --- Socle Nasdaq-100 (complété/actualisé dynamiquement via Wikidata) ---
+    "AAPL": "Apple Inc (Nasdaq-100)", "NVDA": "NVIDIA Corp (Nasdaq-100)", "AMZN": "Amazon.com Inc (Nasdaq-100)",
+    "META": "Meta Platforms (Nasdaq-100)", "AVGO": "Broadcom Inc (Nasdaq-100)", "GOOGL": "Alphabet Inc (Nasdaq-100)",
+    "TSLA": "Tesla Inc (Nasdaq-100)", "COST": "Costco Wholesale (Nasdaq-100)", "NFLX": "Netflix Inc (Nasdaq-100)",
+    "AMD": "Advanced Micro Devices (Nasdaq-100)", "ADBE": "Adobe Inc (Nasdaq-100)", "PEP": "PepsiCo Inc (Nasdaq-100)",
+    "LIN": "Linde plc (Nasdaq-100)", "CSCO": "Cisco Systems (Nasdaq-100)", "TMUS": "T-Mobile US (Nasdaq-100)",
+    "QCOM": "Qualcomm Inc (Nasdaq-100)", "INTU": "Intuit Inc (Nasdaq-100)", "TXN": "Texas Instruments (Nasdaq-100)",
+    "AMGN": "Amgen Inc (Nasdaq-100)", "ISRG": "Intuitive Surgical (Nasdaq-100)", "AMAT": "Applied Materials (Nasdaq-100)",
+    "BKNG": "Booking Holdings (Nasdaq-100)", "HON": "Honeywell International (Nasdaq-100)", "VRTX": "Vertex Pharmaceuticals (Nasdaq-100)",
+    "PANW": "Palo Alto Networks (Nasdaq-100)", "ADI": "Analog Devices (Nasdaq-100)", "MU": "Micron Technology (Nasdaq-100)",
+    "LRCX": "Lam Research (Nasdaq-100)", "KLAC": "KLA Corp (Nasdaq-100)", "MELI": "MercadoLibre (Nasdaq-100)",
+    "CRWD": "CrowdStrike (Nasdaq-100)", "SNPS": "Synopsys Inc (Nasdaq-100)", "CDNS": "Cadence Design Systems (Nasdaq-100)",
+    "MAR": "Marriott International (Nasdaq-100)", "PYPL": "PayPal Holdings (Nasdaq-100)", "ORLY": "O'Reilly Automotive (Nasdaq-100)",
+    "CTAS": "Cintas Corp (Nasdaq-100)", "CSX": "CSX Corp (Nasdaq-100)", "ADSK": "Autodesk Inc (Nasdaq-100)",
+    "ABNB": "Airbnb Inc (Nasdaq-100)", "FTNT": "Fortinet Inc (Nasdaq-100)", "DASH": "DoorDash Inc (Nasdaq-100)",
+    "WDAY": "Workday Inc (Nasdaq-100)", "ROP": "Roper Technologies (Nasdaq-100)", "NXPI": "NXP Semiconductors (Nasdaq-100)",
+    "PCAR": "PACCAR Inc (Nasdaq-100)", "FANG": "Diamondback Energy (Nasdaq-100)", "CPRT": "Copart Inc (Nasdaq-100)",
+    "PAYX": "Paychex Inc (Nasdaq-100)", "ROST": "Ross Stores (Nasdaq-100)", "AEP": "American Electric Power (Nasdaq-100)",
+    "FAST": "Fastenal Co (Nasdaq-100)", "DDOG": "Datadog Inc (Nasdaq-100)", "TEAM": "Atlassian Corp (Nasdaq-100)",
+    "ODFL": "Old Dominion Freight Line (Nasdaq-100)", "EA": "Electronic Arts (Nasdaq-100)", "VRSK": "Verisk Analytics (Nasdaq-100)",
+    "CTSH": "Cognizant Technology (Nasdaq-100)", "GEHC": "GE HealthCare (Nasdaq-100)", "BKR": "Baker Hughes (Nasdaq-100)",
+    "EXC": "Exelon Corp (Nasdaq-100)", "XEL": "Xcel Energy (Nasdaq-100)", "IDXX": "IDEXX Laboratories (Nasdaq-100)",
+    "CCEP": "Coca-Cola Europacific (Nasdaq-100)", "MCHP": "Microchip Technology (Nasdaq-100)", "CSGP": "CoStar Group (Nasdaq-100)",
+    "ON": "ON Semiconductor (Nasdaq-100)", "TTWO": "Take-Two Interactive (Nasdaq-100)", "ANSS": "ANSYS Inc (Nasdaq-100)",
+    "CDW": "CDW Corp (Nasdaq-100)", "GFS": "GlobalFoundries (Nasdaq-100)", "BIIB": "Biogen Inc (Nasdaq-100)",
+    "MDB": "MongoDB Inc (Nasdaq-100)", "ZS": "Zscaler Inc (Nasdaq-100)", "ARM": "Arm Holdings (Nasdaq-100)",
+    "PLTR": "Palantir Technologies (Nasdaq-100)", "APP": "AppLovin Corp (Nasdaq-100)", "AXON": "Axon Enterprise (Nasdaq-100)",
+    "MSTR": "Strategy / MicroStrategy (Nasdaq-100)", "SMCI": "Super Micro Computer (Nasdaq-100)", "UBER": "Uber Technologies (US)",
 }
 
 CORE_ETF_UNIVERSE = {
@@ -161,33 +180,32 @@ def _fetch_sbf120_and_nasdaq100() -> dict:
         except Exception as e:
             print(f"⚠️ API Wikipedia FR ({page_fr}) : {e}")
 
-    # 2. Nasdaq-100 sur Wikipedia EN (détection par colonne ou motif de ticker)
+    # 2. Nasdaq-100 via API SPARQL Wikidata (entité Q507306)
     try:
-        for df in _fetch_wiki_tables_via_api("en", "List_of_Nasdaq-100_companies", headers):
-            if len(df) < 80:
-                continue
-            t_col = next((c for c in df.columns if any(k in str(c).lower() for k in ("ticker", "symbol"))), None)
-            n_col = next((c for c in df.columns if any(k in str(c).lower() for k in ("company", "security", "name"))), None)
-            # Fallback si les en-têtes sont atypiques : colonne contenant >= 70 tickers US valides
-            if t_col is None:
-                for c in df.columns:
-                    valid_cnt = sum(1 for v in df[c] if re.match(r"^[A-Z]{1,5}(\.[A-Z])?$", str(v).strip()))
-                    if valid_cnt >= 70:
-                        t_col = c
-                        n_col = next((oc for oc in df.columns if oc != c), c)
-                        break
-            if t_col is not None:
-                for _, row in df.iterrows():
-                    ytk = _clean_ticker(row[t_col], is_eu=False)
-                    if ytk and re.match(r"^[A-Z0-9-]{1,6}$", ytk):
-                        comp = re.sub(r"\[.*?\]", "", str(row[n_col])).strip() if n_col is not None else ytk
-                        us_universe[ytk] = f"{comp} (Nasdaq-100)"
-                if len(us_universe) >= 80:
-                    break
+        sparql = """
+        SELECT DISTINCT ?ticker ?companyLabel WHERE {
+          ?company wdt:P361 wd:Q507306 .
+          ?company p:P414 ?exchangeStmt .
+          ?exchangeStmt pq:P249 ?ticker .
+          SERVICE wikibase:label { bd:serviceParam wikibase:language "en". }
+        }
+        """
+        r_wd = requests.get(
+            "https://query.wikidata.org/sparql",
+            params={"query": sparql, "format": "json"},
+            headers={"User-Agent": headers["User-Agent"], "Accept": "application/sparql-results+json"},
+            timeout=15,
+        )
+        r_wd.raise_for_status()
+        for b in r_wd.json().get("results", {}).get("bindings", []):
+            ytk = _clean_ticker(b.get("ticker", {}).get("value", ""), is_eu=False)
+            comp = b.get("companyLabel", {}).get("value", ytk).strip()
+            if ytk and re.match(r"^[A-Z0-9-]{1,6}$", ytk):
+                us_universe[ytk] = f"{comp} (Nasdaq-100)"
     except Exception as e:
-        print(f"⚠️ API Wikipedia EN (Nasdaq-100) : {e}")
+        print(f"⚠️ API Wikidata Nasdaq-100 (repli sur socle intégré) : {e}")
 
-    print(f"📡 Extraction API Wikipedia : {len(eu_universe)} valeurs SBF 120 | {len(us_universe)} valeurs Nasdaq-100")
+    print(f"📡 Extraction dynamique (Wikipedia FR + Wikidata) : {len(eu_universe)} valeurs SBF 120 | {len(us_universe)} valeurs Nasdaq-100")
 
     merged = dict(FALLBACK_SPECULATIVE_UNIVERSE)
     merged.update(eu_universe)
