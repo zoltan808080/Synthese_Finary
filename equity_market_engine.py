@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-Moteur Macro & Technique Bourse (equity_market_engine.py — v2.1.0).
-Optimisations v2.1.0 :
+Moteur Macro & Technique Bourse (equity_market_engine.py — v2.2.0).
+Optimisations v2.2.0 :
 - Gestion déterministe de la mémoire curl_cffi (context manager) & pool limité à 5 workers (anti-429 / e2-micro)
 - Option include_intraday=False pour diviser par 2 les appels HTTP de la Boussole Macro
 - Alignement exact du RSI 4h sur le cours live (valid_h[::-4][::-1])
@@ -170,6 +170,53 @@ def fetch_bulk_equity_metrics(tickers_list, include_intraday=True):
                     "rsi_1d": 50.0,
                     "atr_14_pct": 0.0,
                 }
+
+    # Conversion automatique en EUR pour les actions hors zone euro (USD, GBP/GBp, CHF)
+    fx_pairs_needed = set()
+    for t, m in metrics_map.items():
+        if t.startswith("^") or t.endswith("=X") or m.get("price", 0.0) <= 0:
+            continue
+        cur = str(m.get("currency") or "EUR").strip()
+        if cur == "USD":
+            fx_pairs_needed.add("EURUSD=X")
+        elif cur in ("GBP", "GBp"):
+            fx_pairs_needed.add("EURGBP=X")
+        elif cur == "CHF":
+            fx_pairs_needed.add("EURCHF=X")
+
+    fx_rates = {}
+    for pair in fx_pairs_needed:
+        fx_res = fetch_yahoo_ticker_metrics(pair, include_intraday=False)
+        if fx_res.get("price", 0.0) > 0:
+            fx_rates[pair] = fx_res["price"]
+
+    for t, m in metrics_map.items():
+        px = m.get("price", 0.0)
+        cur = str(m.get("currency") or "EUR").strip()
+        m["native_currency"] = cur
+        m["price_native"] = px
+        if t.startswith("^") or t.endswith("=X") or px <= 0 or cur == "EUR":
+            continue
+
+        divisor = 1.0
+        if cur == "USD" and fx_rates.get("EURUSD=X"):
+            divisor = fx_rates["EURUSD=X"]
+        elif cur == "GBP" and fx_rates.get("EURGBP=X"):
+            divisor = fx_rates["EURGBP=X"]
+        elif cur == "GBp" and fx_rates.get("EURGBP=X"):
+            divisor = fx_rates["EURGBP=X"] * 100.0
+        elif cur == "CHF" and fx_rates.get("EURCHF=X"):
+            divisor = fx_rates["EURCHF=X"]
+
+        if divisor > 0 and divisor != 1.0:
+            m["price"] = round(px / divisor, 4)
+            if m.get("sma_50", 0.0) > 0:
+                m["sma_50"] = round(m["sma_50"] / divisor, 4)
+            if m.get("sma_200", 0.0) > 0:
+                m["sma_200"] = round(m["sma_200"] / divisor, 4)
+            m["fx_rate_eur"] = round(divisor, 5)
+            m["currency"] = "EUR"
+
     return metrics_map
 
 
