@@ -3019,7 +3019,7 @@ elif active_view == "🛠️ Administration & Monitoring":
             max_value=24576,
             value=int(gemini_cfg.get("hydrogen_thinking_budget", 1024)),
             step=256,
-            help="Plafond de réflexion interne pour gemini-4-hydrogen : 0 = Désactivé | 1024 = Low (Économique) | 4096 = Medium | 8192 = High | -1 = Dynamique auto.",
+            help="Plafond de réflexion interne pour gemini-helium / gemini-4-hydrogen : 0 = Désactivé | 1024 = Low (Économique) | 4096 = Medium | 8192 = High | -1 = Dynamique auto.",
         )
         st.caption("💡 **Repères :** `1024` = Low | `4096` = Medium | `8192` = High | `-1` = Auto")
         if st.button("💾 Enregistrer la Configuration Gemini", type="primary"):

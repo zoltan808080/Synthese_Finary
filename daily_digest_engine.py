@@ -1771,7 +1771,7 @@ RÈGLES STRICTES DE FORMATAGE & FIABILITÉ :
         _t_budget = 1024
 
     for modele in modeles:
-        is_hydrogen = "hydrogen" in modele.lower()
+        is_hydrogen = any(k in modele.lower() for k in ("hydrogen", "helium"))
         cfg_search = {"tools": [{"google_search": {}}]}
         cfg_std = {}
         if is_hydrogen and _t_budget >= 0:
