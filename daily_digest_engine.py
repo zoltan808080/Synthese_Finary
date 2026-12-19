@@ -578,9 +578,6 @@ def compute_equity_4_pockets_breakdown(invest_data, cash_details):
                 bucket = meta.get("bucket", "MT_CORE_ETF")
             else:
                 upper_ctx = f"{acc_name} {name}".upper()
-                if (isin.upper() in _open_play_isins or name.upper() in _open_play_names):
-                    pockets["ct_speculative"]["val"] += val
-                    continue
                 if any(k in upper_ctx for k in salarial_kw):
                     bucket = "LT_SALARIAL"
                 elif any(k in upper_ctx for k in etf_core_kw):
