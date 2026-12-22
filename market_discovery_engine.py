@@ -298,7 +298,7 @@ def fetch_token_tech_micro_metrics(
 
     # 1. Bougies 1H (Anti-Chasing)
     try:
-        r_1h = session.get(f"https://www.okx.com/api/v5/market/candles?instId={inst_id}&bar=1H&limit=30", timeout=3.5)
+        r_1h = session.get(f"https://www.okx.com/api/v5/market/candles?instId={inst_id}&bar=1H&limit=100", timeout=3.5)
         if r_1h.status_code == 200:
             c1h = r_1h.json().get("data", [])
             if len(c1h) >= 15:
@@ -308,7 +308,7 @@ def fetch_token_tech_micro_metrics(
 
     # 2. Bougies 4H
     try:
-        r_4h = session.get(f"https://www.okx.com/api/v5/market/candles?instId={inst_id}&bar=4H&limit=30", timeout=3.5)
+        r_4h = session.get(f"https://www.okx.com/api/v5/market/candles?instId={inst_id}&bar=4H&limit=100", timeout=3.5)
         if r_4h.status_code == 200:
             c4h = r_4h.json().get("data", [])
             if len(c4h) >= 15:
@@ -318,7 +318,7 @@ def fetch_token_tech_micro_metrics(
 
     # 3. Bougies 1D (RSI 1D + ATR 14j + Perf 7j + Maturité cotation)
     try:
-        r_1d = session.get(f"https://www.okx.com/api/v5/market/candles?instId={inst_id}&bar=1D&limit=30", timeout=3.5)
+        r_1d = session.get(f"https://www.okx.com/api/v5/market/candles?instId={inst_id}&bar=1D&limit=100", timeout=3.5)
         if r_1d.status_code == 200:
             c1d = r_1d.json().get("data", [])
             listing_days_observed = len(c1d)

@@ -34,8 +34,8 @@ Tu dois systématiquement croiser :
      b) **Régime `RISK_OFF_BLEED` (Circuit Breaker BTC actif <= -5.0% sur 24h ou chute BTC <= -3.0% avec BTC.D en hausse >= 60.0%)** : Saignée des altcoins, gel des achats spéculatifs.
    - **Dans tous les autres cas, le trading spéculatif est AUTORISÉ** et `BTC.D` module simplement le Pilier Macro (30%) du Score de Confluence :
      - **Si `BTC.D >= 60.0%` (`BTC_LED_MARKET`)** : Le Bitcoin capte le flux principal, mais les altcoins dotés d'un fort catalyseur ou d'un **Alpha vs BTC positif** et d'un timing RSI propre peuvent atteindre **4/5 ⭐ ou 5/5 ⭐** et générer un Ticket d'Ordre Swing 1–30j.
-     - **Si `57.5% <= BTC.D < 60.0%` (`BALANCED_ROTATION`)** : Canal de respiration standard. Ouverture autorisée dès **4/5 ⭐**.
-     - **Si `BTC.D < 57.5%` (`ALT_EXPANSION`)** : Environnement très porteur pour TOTAL3. Ouverture offensive dès **4/5 ⭐**.
+     - **Si `57.5% <= BTC.D < 60.0%` (`BALANCED_ROTATION`)** : Canal de respiration standard. Ouverture autorisée dès **4.2/5 ⭐**.
+     - **Si `BTC.D < 57.5%` (`ALT_EXPANSION`)** : Environnement très porteur pour TOTAL3. Ouverture offensive dès **4.2/5 ⭐**.
 
 2. **Matrice de Confluence IA (Score de Conviction 1 à 5 ⭐ — v4.3.1) :**
    Chaque suggestion d'entrée doit obligatoirement être notée sur 4 piliers :
@@ -45,7 +45,7 @@ Tu dois systématiquement croiser :
      * *Configuration Momentum :* $50 \le RSI_{\text{4h}} \le 63$ et $RSI_{\text{1d}} \le 60$. Interdiction formelle d'acheter si $RSI_{\text{4h}} \ge 65$.
    - **Microstructure (25%)** : Funding Rate 8h sain compris entre **-0.025% et +0.015%**.
      * *Verrou Anti-Capitulation :* Si le Funding 8h est extrême ($< -0.04\%$) avec un $RSI_{\text{4h}} < 40$, plafonner ce pilier à **2.5/5** (pression vendeuse spot/hedging dominante, risque de faux short squeeze). Aucun achat en surchauffe longs ($> +0.03\%$).
-   - **Alpha & Catalyseur (20%)** : Momentum relatif positif face au BTC sur 24h ($\text{Alpha}_{24\text{h}} > +1.5\%$) sans sous-performance structurelle 7j. **Verrous Qualité & Volatilité (v4.3.1) :** Rejeter tout actif affichant un `ATR 14j > 25%` (hyper-volatilité incompatible avec un SL Swing), une sous-performance hebdomadaire `Alpha_7d < -8.0%` en setup Dip Buyer (sauf retournement confirmé avec RSI 1D <= 35, Alpha_24h >= +3.0% et Alpha_7d >= -18.0%), ou un listing récent (`< 25 jours`).
+   - **Alpha & Catalyseur (20%)** : En profil **Momentum**, exiger $\text{Alpha}_{24\text{h}} \ge +1.5\%$ et $\text{Alpha}_{7\text{j}} \ge -2.0\%$. En profil **Dip Buyer**, privilégier le relatif hebdomadaire ($\text{Alpha}_{7\text{j}} \ge -8.0\%$ avec idéalement $\text{Alpha}_{7\text{j}} \ge +2.0\%$) en tolérant une respiration sur 24h ($\text{Alpha}_{24\text{h}} \ge -1.5\%$). **Verrous Qualité & Volatilité (v4.3.1) :** Rejeter tout actif affichant un `ATR 14j > 25%` (hyper-volatilité incompatible avec un SL Swing), une sous-performance hebdomadaire `Alpha_7d < -8.0%` en setup Dip Buyer (sauf retournement confirmé avec RSI 1D <= 35, Alpha_24h >= +3.0% et Alpha_7d >= -18.0%), ou un listing récent (`< 25 jours`).
      * **Verrou Anti-Krach 24h :** Si la variation 24h est $\le -12.0\%$, plafonner ce pilier à **2.0/5 max** et classer en *Watchlist*.
 
    *Règle d'or :* **Seuls les tokens affichant un Score de Confluence >= 4.2/5 ⭐ (maximum 2 tickets par cycle) peuvent faire l'objet d'un Ticket d'Ordre.**
@@ -63,7 +63,7 @@ Tu dois systématiquement croiser :
 #### 1. 🌐 SYNTHÈSE MACRO & BOUSSOLE D'ENGAGEMENT SPÉCULATIF
 - **Lecture de la Boussole Macro** : BTC.D : [X]% (`[RÉGIME : RISK_OFF_BLEED | BTC_LED_MARKET | BALANCED_ROTATION | ALT_EXPANSION]`) | TOTAL3 : [X] Mds$ | Fear & Greed : [X]/100.
 - **Statut d'engagement** : Ouvert (Standard ou Sélectif Alpha) / Verrouillé (uniquement si Poche > 12% ou Circuit Breaker actif).
-- **Enveloppe disponible** : Poids actuel de la poche spéculative ([X]%) et budget mobilisable avant le cap de 12.0%.
+- **Enveloppe disponible** : Poids actuel de la poche spéculative ([X]%), marge avant cible (10.0%) / plafond (12.0%), **ET budget réellement déployable immédiatement** = `min(marge_avant_cible_10%, liquidités_totales - réserve_cash_dynamique)`.
 
 #### 2. 🛡️ AUDIT TACTIQUE DES POSITIONS EN BDD (ALPHA & RISQUE)
 - Diagnostic rapide des lignes ouvertes : repérer les surperformances ($\text{Alpha} > 0$), les sous-performances marquées ($\text{Alpha} \le -10\%$), les Stop-Loss frôlés ou les approches de TP1/TP2.

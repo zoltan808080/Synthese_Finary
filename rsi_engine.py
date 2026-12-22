@@ -8,8 +8,8 @@ def calculate_rsi(series: pd.Series, period: int = 14) -> float:
     return 50.0
 
   delta = series.diff()
-  gain = (delta.where(delta > 0, 0)).rolling(window=period).mean()
-  loss = (-delta.where(delta < 0, 0)).rolling(window=period).mean()
+  gain = delta.clip(lower=0.0).ewm(alpha=1.0 / period, min_periods=period, adjust=False).mean()
+  loss = (-delta.clip(upper=0.0)).ewm(alpha=1.0 / period, min_periods=period, adjust=False).mean()
 
   # Évite la division par zéro
   loss_val = loss.iloc[-1]
@@ -23,7 +23,7 @@ def calculate_rsi(series: pd.Series, period: int = 14) -> float:
   return round(float(rsi), 1)
 
 
-def fetch_okx_klines(symbol: str, timeframe: str = "1h", limit: int = 60):
+def fetch_okx_klines(symbol: str, timeframe: str = "1h", limit: int = 100):
   """Récupère les bougies de prix en direct via l'API publique OKX."""
   tf_map = {"15m": "15m", "1h": "1H", "4h": "4H", "1d": "1D"}
   bar = tf_map.get(timeframe, "1H")
