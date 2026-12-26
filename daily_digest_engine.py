@@ -726,7 +726,71 @@ def compute_multi_horizon_kpis(current_snap, history):
                 "text": "N/A"
             }
 
+    # ATH (Plus-Haut Historique) & YTD (Depuis début d'année)
+    today = datetime.date.today()
+    all_totals = [total_today]
+    ytd_candidates = []
+    jan1 = datetime.date(today.year, 1, 1)
+    for d_str, snap in (history or {}).items():
+        try:
+            d_obj = datetime.date.fromisoformat(d_str)
+            tot = float(snap.get("total_invest", 0) or 0) + float(snap.get("total_crypto", 0) or 0) + float(snap.get("total_cash", 0) or 0)
+            if tot > 0:
+                all_totals.append(tot)
+                if d_obj >= jan1 and d_obj < today:
+                    ytd_candidates.append((d_obj, tot))
+        except Exception:
+            continue
+
+    ath_val = max(all_totals) if all_totals else total_today
+    ath_dd_pct = ((total_today - ath_val) / ath_val * 100.0) if ath_val > 0 else 0.0
+    kpis["ath"] = {
+        "val": round(ath_val, 2),
+        "drawdown_pct": round(ath_dd_pct, 2),
+        "is_new_ath": (total_today >= ath_val - 0.01 and len(all_totals) > 1),
+    }
+
+    # Chercher la référence YTD (dernier snapshot de l'année précédente sinon plus ancien de l'année en cours)
+    prev_year_snaps = []
+    for d_str, snap in (history or {}).items():
+        try:
+            d_obj = datetime.date.fromisoformat(d_str)
+            if d_obj < jan1:
+                tot = float(snap.get("total_invest", 0) or 0) + float(snap.get("total_crypto", 0) or 0) + float(snap.get("total_cash", 0) or 0)
+                if tot > 0:
+                    prev_year_snaps.append((d_obj, tot))
+        except Exception:
+            continue
+
+    ytd_ref = max(prev_year_snaps, key=lambda x: x[0]) if prev_year_snaps else (min(ytd_candidates, key=lambda x: x[0]) if ytd_candidates else None)
+    if ytd_ref:
+        ytd_diff = total_today - ytd_ref[1]
+        ytd_pct = (ytd_diff / ytd_ref[1] * 100.0) if ytd_ref[1] > 0 else 0.0
+        kpis["ytd"] = {"diff": round(ytd_diff, 2), "pct": round(ytd_pct, 2), "ref_date": ytd_ref[0].isoformat()}
+    else:
+        kpis["ytd"] = {"diff": 0.0, "pct": 0.0, "ref_date": "N/A"}
+
     return kpis
+
+
+def compact_old_history(history: dict, keep_full_days: int = 90) -> dict:
+    """Compacte les snapshots > keep_full_days (conserve uniquement les totaux pour ATH/YTD)."""
+    cutoff = datetime.date.today() - datetime.timedelta(days=keep_full_days)
+    compacted = {}
+    for d_str, snap in (history or {}).items():
+        try:
+            d_obj = datetime.date.fromisoformat(d_str)
+            if d_obj < cutoff and isinstance(snap, dict) and ("holdings" in snap or "quantities" in snap):
+                compacted[d_str] = {
+                    "total_invest": snap.get("total_invest", 0.0),
+                    "total_crypto": snap.get("total_crypto", 0.0),
+                    "total_cash": snap.get("total_cash", 0.0),
+                }
+            else:
+                compacted[d_str] = snap
+        except Exception:
+            compacted[d_str] = snap
+    return compacted
 
 
 def compute_asset_allocation(kpis):
@@ -1491,23 +1555,292 @@ def render_crypto_cockpit_pill():
         return ""
 
 
-def build_responsive_email_wrapper(title, total_today, kpi_data, benchmarks, equity_alerts, div_metrics, re_data, sal_data, eq_pockets, ai_body_html, used_model, period_type="daily", horizon_key="24h"):
+def collect_closed_trades_summary(days: int) -> dict:
+    """Agrège les trades clôturés (Actions + Crypto) sur les `days` derniers jours."""
+    cut = (datetime.date.today() - datetime.timedelta(days=days)).isoformat()
+    items = []
+    if EQUITY_DB_AVAILABLE:
+        try:
+            from equity_db_manager import get_closed_equity_history
+            for c in get_closed_equity_history():
+                c_date = str(c[9] or "")[:10]
+                if c_date >= cut:
+                    items.append({
+                        "source": "Actions",
+                        "symbol": str(c[1]),
+                        "pnl_eur": float(c[6] or 0.0),
+                        "pnl_pct": float(c[7] or 0.0),
+                        "reason": str(c[10] or ""),
+                        "closed_at": c_date,
+                    })
+        except Exception:
+            pass
+    try:
+        from db_manager import get_closed_trades_history
+        for c in get_closed_trades_history():
+            c_date = str(c[9] or "")[:10]
+            if c_date >= cut:
+                items.append({
+                    "source": "Crypto",
+                    "symbol": str(c[1]),
+                    "pnl_eur": float(c[6] or 0.0),
+                    "pnl_pct": float(c[7] or 0.0),
+                    "reason": str(c[10] or ""),
+                    "closed_at": c_date,
+                })
+    except Exception:
+        pass
+
+    items.sort(key=lambda x: x["closed_at"], reverse=True)
+    total_pnl = sum(i["pnl_eur"] for i in items)
+    wins = sum(1 for i in items if i["pnl_eur"] > 0)
+    losses = sum(1 for i in items if i["pnl_eur"] < 0)
+    win_rate = (wins / len(items) * 100.0) if items else 0.0
+    prompt_lines = [f"• [{i['source']}] {i['symbol']}: {i['pnl_eur']:+.2f}€ ({i['pnl_pct']:+.1f}%, {i['reason']})" for i in items]
+    prompt_block = f"\nBILAN DES CLÔTURES ({days} DERNIERS JOURS — PnL net {total_pnl:+.2f} €, Win Rate {win_rate:.0f}%) :\n" + "\n".join(prompt_lines) + "\n" if items else ""
+    return {
+        "days": days,
+        "items": items,
+        "total_pnl_eur": round(total_pnl, 2),
+        "wins": wins,
+        "losses": losses,
+        "win_rate_pct": round(win_rate, 1),
+        "prompt_block": prompt_block,
+    }
+
+
+def render_closed_trades_card_html(closed_summary: dict) -> str:
+    """Rend une carte récapitulative des trades clôturés (éditions Hebdo/Mensuelle)."""
+    if not closed_summary or not closed_summary.get("items"):
+        return ""
+    items = closed_summary["items"]
+    tot_pnl = closed_summary["total_pnl_eur"]
+    wr = closed_summary["win_rate_pct"]
+    days = closed_summary["days"]
+    tot_color = "#059669" if tot_pnl >= 0 else "#dc2626"
+
+    rows_html = []
+    for it in items[:8]:
+        c_col = "#059669" if it["pnl_eur"] >= 0 else "#dc2626"
+        rows_html.append(f"""
+        <tr>
+            <td style="padding: 6px 10px; font-size: 11px; color: #334155; border-bottom: 1px solid #f1f5f9;">
+                <b>{it['symbol']}</b> <span style="color:#64748b;">({it['source']})</span>
+            </td>
+            <td style="padding: 6px 10px; font-size: 11px; color: #64748b; text-align: center; border-bottom: 1px solid #f1f5f9;">
+                {it['closed_at']}
+            </td>
+            <td style="padding: 6px 10px; font-size: 11px; font-weight: 700; color: {c_col}; text-align: right; border-bottom: 1px solid #f1f5f9;">
+                {it['pnl_eur']:+.2f} € ({it['pnl_pct']:+.1f}%)
+            </td>
+        </tr>
+        """)
+
+    return f"""
+    <table role="presentation" width="100%" border="0" cellpadding="0" cellspacing="0" style="background-color: #ffffff; border: 1px solid #e2e8f0; border-radius: 10px; margin-bottom: 16px; overflow: hidden;">
+        <tr>
+            <td colspan="3" style="padding: 12px 16px; border-bottom: 1px solid #f1f5f9; background-color: #f8fafc;">
+                <table role="presentation" width="100%" border="0" cellpadding="0" cellspacing="0">
+                    <tr>
+                        <td style="font-size: 12px; font-weight: 700; text-transform: uppercase; color: #1e293b; letter-spacing: 0.5px;">
+                            🏁 Trades Clôturés ({days}j) — {len(items)} opération(s)
+                        </td>
+                        <td align="right" style="font-size: 11px; font-weight: 700; color: {tot_color};">
+                            Net : {tot_pnl:+.2f} € | WR {wr:.0f}%
+                        </td>
+                    </tr>
+                </table>
+            </td>
+        </tr>
+        {''.join(rows_html)}
+    </table>
+    """
+
+
+def build_action_required_items(equity_alerts, eq_pockets, sal_data) -> list[str]:
+    """Synthèse déterministe des actions urgentes à traiter aujourd'hui (cap, SL manquant, Time-Stop, calendrier)."""
+    actions = []
+    ct = eq_pockets.get("ct_speculative", {})
+    if ct.get("is_over_cap"):
+        actions.append(
+            f"🛑 <b>Poche Spéculative Actions au-dessus du cap ({ct['pct']:.1f}% &gt; 6%)</b> : geler toute nouvelle ouverture Play et recycler les profits vers le Cœur ETF."
+        )
+    for a in (equity_alerts or [])[:3]:
+        actions.append(
+            f"⚠️ <b>Surconcentration {a['name']} ({a['weight_pct']:.1f}%)</b> : excédent de +{a['delta_eur']:,.0f} € au-dessus du cap {a['cap_pct']:.0f}%."
+        )
+
+    today = datetime.date.today()
+    # Vérification Time-Stop (>= 21j en ENTRY) et SL manquant sur Actions
+    if EQUITY_DB_AVAILABLE:
+        try:
+            for r in get_open_speculative_equities():
+                sym_e, sl_e, step_e, taken_e = r[1], float(r[10] or 0.0), str(r[11] or "ENTRY"), r[15]
+                if sl_e <= 0:
+                    actions.append(f"🚨 <b>[Actions] {sym_e}</b> : aucun Stop-Loss configuré en BDD.")
+                if step_e == "ENTRY" and taken_e:
+                    try:
+                        d_open = (today - datetime.date.fromisoformat(str(taken_e)[:10])).days
+                        if d_open >= 21:
+                            actions.append(f"⏳ <b>[Actions] {sym_e} ({d_open}j en ENTRY)</b> : seuil Time-Stop atteint (21–30j), réévaluer clôture.")
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+
+    # Vérification Time-Stop (>= 21j en ENTRY) et SL manquant sur Crypto
+    try:
+        from db_manager import get_open_positions
+        for t in get_open_positions():
+            sym_c = t[1]
+            sl_c = float(t[7] or 0.0) if len(t) > 7 else 0.0
+            step_c = str(t[9] or "ENTRY") if len(t) > 9 else "ENTRY"
+            taken_c = t[10] if len(t) > 10 else None
+            if sl_c <= 0:
+                actions.append(f"🚨 <b>[Crypto] {sym_c}</b> : aucun Stop-Loss configuré en BDD.")
+            if step_c == "ENTRY" and taken_c:
+                try:
+                    d_open = (today - datetime.date.fromisoformat(str(taken_c)[:10])).days
+                    if d_open >= 21:
+                        actions.append(f"⏳ <b>[Crypto] {sym_c} ({d_open}j en ENTRY)</b> : seuil Time-Stop atteint (21–30j), arbitrer.")
+                except Exception:
+                    pass
+    except Exception:
+        pass
+
+    if sal_data.get("is_peg_campaign_month"):
+        actions.append("🎯 <b>Campagne Abondement PEG EDF active ce mois</b> : flécher en priorité vos primes vers le PEE.")
+    elif sal_data.get("detail_label"):
+        actions.append(f"💶 <b>Échéance salariale du mois</b> : {sal_data['detail_label'].strip('() ')} — planifier l'allocation vers le PEA BoursoBank.")
+
+    return actions
+
+
+def render_action_required_card_html(actions: list[str]) -> str:
+    if not actions:
+        return ""
+    body = "<br>".join(f"• {a}" for a in actions)
+    return f"""
+    <table role="presentation" width="100%" border="0" cellpadding="0" cellspacing="0" style="background-color: #fef2f2; border: 1px solid #fecaca; border-left: 4px solid #dc2626; border-radius: 8px; margin-bottom: 14px;">
+        <tr>
+            <td style="padding: 12px 16px;">
+                <div style="font-size: 12px; font-weight: 800; color: #991b1b; text-transform: uppercase; letter-spacing: 0.5px;">
+                    🚨 Actions &amp; Vigies Prioritaires ({len(actions)})
+                </div>
+                <div style="font-size: 12px; color: #7f1d1d; margin-top: 6px; line-height: 1.55;">
+                    {body}
+                </div>
+            </td>
+        </tr>
+    </table>
+    """
+
+
+def render_ath_ytd_strip_html(kpi_data: dict) -> str:
+    ath = kpi_data.get("ath", {})
+    ytd = kpi_data.get("ytd", {})
+    ath_val = ath.get("val", kpi_data.get("total_today", 0.0))
+    ath_dd = ath.get("drawdown_pct", 0.0)
+    if ath.get("is_new_ath"):
+        ath_txt = f'<span style="color:#059669;font-weight:700;">🏆 Nouveau ATH ({ath_val:,.0f} €)</span>'
+    else:
+        ath_txt = f'<b>ATH :</b> {ath_val:,.0f} € (<span style="color:#dc2626;font-weight:700;">{ath_dd:+.2f}%</span>)'
+
+    if ytd.get("ref_date") and ytd["ref_date"] != "N/A":
+        y_col = "#059669" if ytd["pct"] >= 0 else "#dc2626"
+        ytd_txt = f'<b>YTD :</b> <span style="color:{y_col};font-weight:700;">{ytd["pct"]:+.2f}% ({ytd["diff"]:+,.0f} €)</span>'
+    else:
+        ytd_txt = "<b>YTD :</b> N/A"
+
+    return f"""
+    <table role="presentation" width="100%" border="0" cellpadding="0" cellspacing="0" style="background-color: #ffffff; border: 1px solid #e2e8f0; border-radius: 8px; margin-top: 6px;">
+        <tr>
+            <td style="padding: 8px 12px; font-size: 11px; color: #475569; text-align: center;">
+                {ath_txt} &nbsp;•&nbsp; {ytd_txt}
+            </td>
+        </tr>
+    </table>
+    """
+
+
+def render_compact_macro_strip_html(eq_pockets: dict) -> str:
+    """Bandeau macro synthétique Bourse + Crypto pour l'édition quotidienne."""
+    mc = eq_pockets.get("macro_compass", {})
+    vix = mc.get("vix", 19.0)
+    cw8_sma = mc.get("cw8_dist_sma200_pct", 0.0)
+    stars = mc.get("macro_stars", 4)
+    eq_line = f"🏛️ <b>Bourse :</b> {stars}/5 ⭐ | VIX <b>{vix:.1f}</b> | CW8/SMA200 <b>{cw8_sma:+.1f}%</b>"
+
+    cry_line = ""
+    if MACRO_AVAILABLE:
+        try:
+            macro = get_complete_macro_context()
+            fng = macro.get("fear_and_greed", {}).get("value", 50)
+            regime = macro.get("regime", {}).get("regime", "BALANCED_ROTATION")
+            btc_d = macro.get("metrics", {}).get("btc_dominance", 59.0)
+            cry_line = f"<br>🚀 <b>Crypto :</b> <code>{regime}</code> | BTC.D <b>{btc_d:.1f}%</b> | F&amp;G <b>{fng}/100</b>"
+        except Exception:
+            pass
+
+    return f"""
+    <table role="presentation" width="100%" border="0" cellpadding="0" cellspacing="0" style="background-color: #0f172a; border-radius: 8px; margin-bottom: 14px; border-left: 4px solid #38bdf8;">
+        <tr>
+            <td style="padding: 10px 14px; font-size: 11px; color: #cbd5e1; line-height: 1.6;">
+                {eq_line}{cry_line}
+            </td>
+        </tr>
+    </table>
+    """
+
+
+def build_responsive_email_wrapper(title, total_today, kpi_data, benchmarks, equity_alerts, div_metrics, re_data, sal_data, eq_pockets, ai_body_html, used_model, period_type="daily", horizon_key="24h", closed_summary=None):
     date_str = datetime.date.today().strftime("%d/%m/%Y")
     alloc = compute_asset_allocation(kpi_data)
 
     kpi_24h_html = render_kpi_card_html("Variation 24h", kpi_data["24h"])
     kpi_7d_html = render_kpi_card_html("Variation 7 Jours", kpi_data["7d"])
     kpi_30d_html = render_kpi_card_html("Variation 30 Jours", kpi_data["30d"])
+    ath_ytd_html = render_ath_ytd_strip_html(kpi_data)
 
+    action_items = build_action_required_items(equity_alerts, eq_pockets, sal_data)
+    action_required_html = render_action_required_card_html(action_items)
+
+    show_all_daily = os.getenv("DIGEST_SHOW_ALL_CARDS_DAILY", "false").lower() == "true"
+
+    # Densité adaptative par cadence : Daily = brief 60s ; Weekly = +4 Poches & Clôtures ; Monthly = +360° Immo/Salaire/Rente
     thermometer_html = render_allocation_thermometer_html(alloc)
-    equity_pockets_html = render_equity_pockets_card_html(eq_pockets)
-    salary_cashflow_html = render_salary_cashflow_card_html(sal_data, div_metrics, re_data)
-    passive_income_html = render_passive_income_card_html(div_metrics, re_data)
-    cockpit_pill_html = render_crypto_cockpit_pill()
     benchmark_table_html = render_benchmark_alpha_table_html(kpi_data, benchmarks, horizon_key)
-    vigie_equity_html = render_equity_concentration_vigie_html(equity_alerts)
+    closed_trades_html = render_closed_trades_card_html(closed_summary) if period_type in ("weekly", "monthly") else ""
 
-    immo_360_html = render_real_estate_360_card_html(kpi_data, re_data) if period_type == "monthly" else ""
+    if period_type == "daily" and not show_all_daily:
+        immo_360_html = ""
+        equity_pockets_html = ""
+        salary_cashflow_html = ""
+        passive_income_html = ""
+        vigie_equity_html = ""  # Déjà synthétisée dans Actions Requises en tête
+        cockpit_pill_html = render_compact_macro_strip_html(eq_pockets)
+    elif period_type == "weekly":
+        immo_360_html = ""
+        equity_pockets_html = render_equity_pockets_card_html(eq_pockets)
+        salary_cashflow_html = ""
+        passive_income_html = ""
+        vigie_equity_html = render_equity_concentration_vigie_html(equity_alerts)
+        cockpit_pill_html = render_crypto_cockpit_pill()
+    else:
+        immo_360_html = render_real_estate_360_card_html(kpi_data, re_data) if period_type == "monthly" else ""
+        equity_pockets_html = render_equity_pockets_card_html(eq_pockets)
+        salary_cashflow_html = render_salary_cashflow_card_html(sal_data, div_metrics, re_data)
+        passive_income_html = render_passive_income_card_html(div_metrics, re_data)
+        vigie_equity_html = render_equity_concentration_vigie_html(equity_alerts)
+        cockpit_pill_html = render_crypto_cockpit_pill()
+
+    cta_links = []
+    if os.getenv("COCKPIT_CRYPTO_URL"):
+        cta_links.append(f'<a href="{os.getenv("COCKPIT_CRYPTO_URL")}" style="color:#0284c7;text-decoration:none;font-weight:700;">🚀 Cockpit Crypto</a>')
+    if os.getenv("COCKPIT_EQUITY_URL"):
+        cta_links.append(f'<a href="{os.getenv("COCKPIT_EQUITY_URL")}" style="color:#0284c7;text-decoration:none;font-weight:700;">🏛️ Cockpit Actions</a>')
+    cta_links.append('<a href="https://app.finary.com" style="color:#0284c7;text-decoration:none;font-weight:700;">📊 Ouvrir Finary</a>')
+    footer_cta_html = f'<div style="padding-top: 8px;">{" &nbsp;•&nbsp; ".join(cta_links)}</div>'
 
     h_kpi = kpi_data.get(horizon_key, {})
     h_pct = h_kpi.get("pct", 0.0)
@@ -1589,15 +1922,18 @@ def build_responsive_email_wrapper(title, total_today, kpi_data, benchmarks, equ
                                         {kpi_30d_html}
                                     </tr>
                                 </table>
+                                {ath_ytd_html}
                             </td>
                         </tr>
 
-                        <!-- THERMOMÈTRE D'ALLOCATION, 4 POCHES ACTIONS, REVENUS D'ACTIVITÉ & RENTE -->
+                        <!-- ACTIONS PRIORITAIRES, THERMOMÈTRE, POCHES & BENCHMARKS (DENSITÉ ADAPTATIVE) -->
                         <tr>
                             <td style="padding: 8px 18px 0 18px; background-color: #f8fafc;">
+                                {action_required_html}
                                 {immo_360_html}
                                 {thermometer_html}
                                 {equity_pockets_html}
+                                {closed_trades_html}
                                 {salary_cashflow_html}
                                 {passive_income_html}
                                 {vigie_equity_html}
@@ -1618,6 +1954,7 @@ def build_responsive_email_wrapper(title, total_today, kpi_data, benchmarks, equ
                             <td style="background-color: #f8fafc; border-top: 1px solid #e2e8f0; padding: 18px 20px; text-align: center; font-size: 11px; color: #94a3b8;">
                                 <div>Digest Automatisé • Serveur GCP <code>finary-digest-server</code></div>
                                 <div style="padding-top: 4px;">Modèle d'analyse IA : <b>{used_model}</b></div>
+                                {footer_cta_html}
                             </td>
                         </tr>
 
@@ -1676,29 +2013,12 @@ def generate_enhanced_analysis_html(kpi_data, movers_data, top_positions, benchm
     spec_detail_str = ", ".join(spec_list) if spec_list else "Aucune"
     b_det = cd.get("brokerage_cash_details") or []
     brokerage_details_str = " | ".join(b_det) if b_det else "N/A"
+    closed_summary = None
     closed_summary_block = ""
     if period_type in ("weekly", "monthly"):
         lb_days = 7 if period_type == "weekly" else 30
-        c_lines = []
-        cut = (datetime.date.today() - datetime.timedelta(days=lb_days)).isoformat()
-        if EQUITY_DB_AVAILABLE:
-            try:
-                from equity_db_manager import get_closed_equity_history
-                for c in get_closed_equity_history():
-                    if str(c[9] or "")[:10] >= cut:
-                        c_lines.append(f"• [Actions] {c[1]}: {c[6]:+.2f}€ ({c[10]})")
-            except Exception:
-                pass
-        try:
-            from db_manager import get_closed_trades_history
-            for c in get_closed_trades_history():
-                if str(c[9] or "")[:10] >= cut:
-                    c_lines.append(f"• [Crypto] {c[1]}: {c[6]:+.2f}€ ({c[10]})")
-        except Exception:
-            pass
-        if c_lines:
-            hdr = f"\nBILAN DES CLÔTURES ({lb_days} DERNIERS JOURS) :\n"
-            closed_summary_block = hdr + "\n".join(c_lines) + "\n"
+        closed_summary = collect_closed_trades_summary(lb_days)
+        closed_summary_block = closed_summary["prompt_block"]
 
     nl = "\n"
     prompt = f"""{advisory_doctrine}
@@ -1810,7 +2130,7 @@ RÈGLES STRICTES DE FORMATAGE & FIABILITÉ :
                 clean_ai_html = response.text.replace("```html", "").replace("```", "").strip()
                 return build_responsive_email_wrapper(
                     titles[period_type], kpi_data["total_today"], kpi_data, benchmarks,
-                    equity_alerts, div_metrics, re_data, sal_data, eq_pockets, clean_ai_html, modele, period_type, current_horizon
+                    equity_alerts, div_metrics, re_data, sal_data, eq_pockets, clean_ai_html, modele, period_type, current_horizon, closed_summary=closed_summary
                 )
         except Exception as e:
             err_s = str(e)
@@ -1825,7 +2145,7 @@ RÈGLES STRICTES DE FORMATAGE & FIABILITÉ :
                 clean_ai_html = response.text.replace("```html", "").replace("```", "").strip()
                 return build_responsive_email_wrapper(
                     titles[period_type], kpi_data["total_today"], kpi_data, benchmarks,
-                    equity_alerts, div_metrics, re_data, sal_data, eq_pockets, clean_ai_html, f"{modele} (Standard)", period_type, current_horizon
+                    equity_alerts, div_metrics, re_data, sal_data, eq_pockets, clean_ai_html, f"{modele} (Standard)", period_type, current_horizon, closed_summary=closed_summary
                 )
         except Exception as e:
             err_s = str(e)
@@ -1845,7 +2165,7 @@ RÈGLES STRICTES DE FORMATAGE & FIABILITÉ :
     )
     return build_responsive_email_wrapper(
         titles[period_type], kpi_data["total_today"], kpi_data, benchmarks,
-        equity_alerts, div_metrics, re_data, sal_data, eq_pockets, degraded_html, "Mode Dégradé Quantitatif", period_type, current_horizon
+        equity_alerts, div_metrics, re_data, sal_data, eq_pockets, degraded_html, "Mode Dégradé Quantitatif", period_type, current_horizon, closed_summary=closed_summary
     )
 
 
@@ -1931,8 +2251,8 @@ def run_digest():
     logging.info("📈 Récupération des cours des indices de référence (CAC 40, S&P 500, MSCI World, BTC)...")
     benchmarks = fetch_benchmark_returns()
 
-    # Sauvegarde atomique du snapshot AVANT Gemini/SMTP pour ne jamais perdre l'historique du jour
-    history_to_save = dict(history)
+    # Sauvegarde atomique + compaction (>90j) AVANT Gemini/SMTP pour ne jamais perdre l'historique du jour
+    history_to_save = compact_old_history(dict(history), keep_full_days=90)
     history_to_save[today_str] = current_snap
     tmp_hist = f"{HISTORY_FILE}.tmp"
     with open(tmp_hist, "w", encoding="utf-8") as f:
