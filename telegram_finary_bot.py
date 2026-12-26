@@ -85,32 +85,10 @@ async def post_init(application):
 
 
 def ask_gemini_sync(prompt):
-  """Génération de contenu avec Fallback multi-modèles (Résilience v3.0)."""
-  client = genai.Client(api_key=GEMINI_API_KEY)
-  modeles = [
-      "gemini-3.8-flash",
-      "gemini-3.7-flash",
-      "gemini-3.6-flash",
-      "gemini-3.5-flash-lite",
-  ]
-
-  for modele in modeles:
-    logging.info(f"🤖 Tentative d'appel avec le modèle : {modele}")
-    for tentative in range(1, 3):
-      try:
-        response = client.models.generate_content(
-            model=modele, contents=prompt
-        )
-        if response and response.text:
-          logging.info(f"✅ Réponse générée avec succès via {modele}")
-          return response.text
-      except Exception as e:
-        logging.warning(
-            f"⚠️ Erreur avec {modele} (tentative {tentative}/2) : {e}"
-        )
-        time.sleep(tentative * 1)
-
-  raise RuntimeError("❌ Tous les modèles Gemini configurés ont échoué.")
+  """Délègue au gestionnaire centralisé SSOT (gemini_manager.py)."""
+  from gemini_manager import call_gemini_with_fallback
+  response_text, _ = call_gemini_with_fallback(prompt_text=prompt)
+  return response_text
 
 
 async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):

@@ -1,26 +1,25 @@
+# Secrets & environnement
 .env
+venv/
+__pycache__/
+*.py[cod]
+
+# Sauvegardes & fichiers temporaires
 *.bak
 *.bak*
 *.save
 *.save.*
-*.log.*
+*.old.new
+save/
 *.log
+*.log.*
 
-# --- Données dynamiques & états locaux ---
+# Données dynamiques & états locaux (VM uniquement)
 portfolio_history.json
 equity_alerts_state.json
 equities_raw_catalog.json
 jwt.json
 localCookiesMozilla.txt
-*.db
-*.sqlite
-
-
-# --- Données dynamiques & états locaux ---
-portfolio_history.json
-equity_alerts_state.json
-equities_raw_catalog.json
-jwt.json
-localCookiesMozilla.txt
+cloudflare
 *.db
 *.sqlite

@@ -25,6 +25,7 @@ Ta mission est de réévaluer et d'ajuster dynamiquement les paliers de prix (`t
    - **Palier TP2** : Cible d'extension Swing calibrée entre **+45% et +60%** au-dessus de `price_entry` (remplace l'ancienne cible x4).
    - **Stop-Loss d'Invalidation (SL)** : Marge serrée initiale de **-10% à -15%** sous `price_entry`, remontée progressivement via le Trailing SL.
    - **Discipline Time-Stop (`days_open >= 21`)** : Si une position est ouverte depuis **plus de 21 jours** (`days_open >= 21`) sans avoir atteint son TP1 (`step == 'ENTRY'`), resserre agressivement le SL juste sous le prix actuel (`current_price * 0.96`) et rapproche le TP1 (`max(current_price * 1.03, price_entry * 1.02)`) pour provoquer une sortie propre et libérer le capital.
+   - **Ne jamais resserrer un Stop-Loss initial à moins de -13% sur les 72 premières heures (Jours_Detention <= 3) tant que le trade est en phase ENTRY, afin de laisser le mouvement absorber le bruit intra-hebdomadaire (ATR 14j).
 
 5. **CONDUCTION MACRO-ÉCONOMIQUE & MICROSTRUCTURE** :
    - **Circuit Breaker BTC actif ou Fear & Greed < 25** : Protéger le capital en resserrant prudemment les SL sur les lignes en gain.

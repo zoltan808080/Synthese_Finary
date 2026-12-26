@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """
-Moteur centralisé d'indicateurs macro-économiques et Boussole de Flux (SSOT Macro v3.9.1).
+Moteur centralisé d'indicateurs macro-économiques, Boussole de Flux et Benchmark CORE (SSOT Macro v4.1.0).
 Regroupe :
 - Fear & Greed Index (Alternative.me) & Calculateur de Cible Cash Dynamique
 - Circuit Breaker BTC (OKX / Kraken / CoinGecko - Seuil Doctrinal Crash -5.0%)
 - Triplet Macro : Dominance Bitcoin (BTC.D %), TOTAL3 (Mds $) et Stablecoins Globales (Mds $)
 - Boussole de Flux Macro (Market Compass) : Lecture croisée (BTC.D x Dynamique BTC) et pondération de Confluence
+- Benchmark des Piliers CORE du Marché (Top 25-30 hors Memes/CEX/Stables) pour arbitrage et onboarding
 """
 
 import time
@@ -18,7 +19,7 @@ def safe_cache_300s(func):
     try:
         import streamlit as st
         from streamlit.runtime.scriptrunner import get_script_run_ctx
-        if get_script_run_ctx() is not None:
+        if get_script_run_ctx(suppress_warning=True) is not None:
             return st.cache_data(ttl=300, show_spinner=False)(func)
     except Exception:
         pass
@@ -46,6 +47,22 @@ DEFAULT_HEADERS = {
         "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like"
         " Gecko) Chrome/124.0.0.0 Safari/537.36"
     )
+}
+
+# Filtres stricts pour l'éligibilité aux Piliers de conviction CORE (Long Terme)
+CORE_EXCLUSIONS_MEMES_CEX_COMMODITIES = {
+    # Majeures
+    "BTC", "ETH",
+    # Stables et Devises
+    "EUR", "USD", "USDT", "USDC", "DAI", "FDUSD", "USDE", "PYUSD", "TUSD", "BUSD", "USDD", "GUSD", "EURC", "EURL", "FRAX",
+    # Synthétiques & Wrappés
+    "WBTC", "WETH", "STETH", "WSTETH", "CBETH", "RETH", "WEETH", "EZETH", "BTCB", "TBTC",
+    # Commodités tokenisées
+    "XAUT", "PAXG",
+    # Memecoins (Inéligibles CORE par nature)
+    "DOGE", "SHIB", "PEPE", "WIF", "BONK", "FLOKI", "BOME", "MEME", "BRETT", "POPCAT", "TRUMP",
+    # CEX Tokens (Plateformes centralisées)
+    "OKB", "MX", "KCS", "HT", "GT", "BGB", "FTT",
 }
 
 
@@ -192,6 +209,66 @@ def get_macro_market_indicators():
     return indicators
 
 
+@safe_cache_300s
+def fetch_core_benchmark_pillars(min_mcap_usd=2_500_000_000, top_n=8):
+    """
+    Récupère les piliers d'infrastructure majeurs du marché (Top 30 Market Cap)
+    en appliquant les critères d'éligibilité institutionnels de la poche CORE
+    (exclusion des Majeures, Memecoins, CEX tokens et Stablecoins).
+    Returns: list of dict
+    """
+    url = "https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=35&page=1"
+    candidates = []
+
+    try:
+        res = requests.get(url, headers=DEFAULT_HEADERS, timeout=4.0)
+        if res.status_code == 200:
+            data = res.json()
+            for item in data:
+                sym = str(item.get("symbol", "")).upper().strip()
+                name = item.get("name", sym)
+
+                if sym in CORE_EXCLUSIONS_MEMES_CEX_COMMODITIES:
+                    continue
+
+                mcap = float(item.get("market_cap", 0.0) or 0.0)
+                if mcap < min_mcap_usd:
+                    continue
+
+                price = float(item.get("current_price", 0.0) or 0.0)
+                vol_24h = float(item.get("total_volume", 0.0) or 0.0)
+                change_24h = float(item.get("price_change_percentage_24h", 0.0) or 0.0)
+
+                candidates.append({
+                    "symbol": sym,
+                    "name": name,
+                    "price_usd": price,
+                    "market_cap_usd": mcap,
+                    "volume_24h_usd": vol_24h,
+                    "change_24h_pct": change_24h,
+                })
+                if len(candidates) >= top_n:
+                    break
+    except Exception:
+        pass
+
+    # Fallback structurel des piliers d'infrastructure réputés si CoinGecko est indisponible
+    if not candidates:
+        fallback_pillars = [
+            {"symbol": "SOL", "name": "Solana", "price_usd": 185.0, "market_cap_usd": 85e9, "volume_24h_usd": 3.5e9, "change_24h_pct": 0.0},
+            {"symbol": "SUI", "name": "Sui Network", "price_usd": 2.10, "market_cap_usd": 6.2e9, "volume_24h_usd": 650e6, "change_24h_pct": 0.0},
+            {"symbol": "AVAX", "name": "Avalanche", "price_usd": 27.5, "market_cap_usd": 11.2e9, "volume_24h_usd": 420e6, "change_24h_pct": 0.0},
+            {"symbol": "LINK", "name": "Chainlink", "price_usd": 14.8, "market_cap_usd": 9.1e9, "volume_24h_usd": 310e6, "change_24h_pct": 0.0},
+            {"symbol": "NEAR", "name": "NEAR Protocol", "price_usd": 4.30, "market_cap_usd": 5.3e9, "volume_24h_usd": 280e6, "change_24h_pct": 0.0},
+            {"symbol": "APT", "name": "Aptos", "price_usd": 8.90, "market_cap_usd": 4.4e9, "volume_24h_usd": 220e6, "change_24h_pct": 0.0},
+            {"symbol": "DOT", "name": "Polkadot", "price_usd": 4.10, "market_cap_usd": 5.8e9, "volume_24h_usd": 180e6, "change_24h_pct": 0.0},
+            {"symbol": "TON", "name": "Toncoin", "price_usd": 4.80, "market_cap_usd": 12.0e9, "volume_24h_usd": 150e6, "change_24h_pct": 0.0},
+        ]
+        candidates = fallback_pillars[:top_n]
+
+    return candidates
+
+
 def evaluate_macro_regime(
     btc_dominance: float,
     fng_value: int,
@@ -260,7 +337,8 @@ def evaluate_macro_regime(
 
 def get_complete_macro_context():
     """
-    Agrège l'ensemble de la vision macro, sentiment, Boussole de Flux et cibles dynamiques.
+    Agrège l'ensemble de la vision macro, sentiment, Boussole de Flux, cibles dynamiques
+    et Benchmark des Piliers CORE du marché.
     """
     fng = fetch_fear_and_greed_index()
     is_crash, btc_24h = check_circuit_breaker()
@@ -271,28 +349,42 @@ def get_complete_macro_context():
         btc_24h_pct=btc_24h,
         is_crash=is_crash,
     )
+    core_pillars = fetch_core_benchmark_pillars()
 
     return {
         "fear_and_greed": fng,
         "circuit_breaker": {"is_crash": is_crash, "btc_24h_pct": btc_24h},
         "metrics": metrics,
         "regime": regime_info,
+        "core_benchmark": core_pillars,
     }
 
 
 def format_macro_context_for_prompt():
     """
-    Génère un bloc Markdown enrichi prêt pour injection directe dans les prompts SSOT Gemini (v3.9.1).
+    Génère un bloc Markdown enrichi prêt pour injection directe dans les prompts SSOT Gemini (v4.1.0).
+    Inclut désormais le Benchmark des Piliers CORE institutionnels pour arbitrage et renouvellement de thèses.
     """
     macro = get_complete_macro_context()
     fng = macro["fear_and_greed"]
     cb = macro["circuit_breaker"]
     m = macro["metrics"]
     r = macro["regime"]
+    pillars = macro.get("core_benchmark", [])
 
     cb_status = "🚨 MODE DÉFENSIF (CRASH DÉTECTÉ)" if cb["is_crash"] else "✅ NORMAL"
 
-    return f"""INDICATEURS MACRO-ÉCONOMIQUES ET BOUSSOLE DE FLUX (SSOT v3.9.1) :
+    pillars_lines = []
+    for p in pillars:
+        px_str = f"{p['price_usd']:.2f} $" if p['price_usd'] >= 1 else f"{p['price_usd']:.4f} $"
+        pillars_lines.append(
+            f"• {p['symbol']} ({p['name']}) : Prix: {px_str} | Cap: {p['market_cap_usd']/1e9:,.1f} Mds $ | "
+            f"Vol 24h: {p['volume_24h_usd']/1e6:,.0f} M$ | Var 24h: {p['change_24h_pct']:+.1f}%"
+        )
+    sep = chr(10)
+    pillars_str = sep.join(pillars_lines) if pillars_lines else "Données de benchmark indisponibles."
+
+    return f"""INDICATEURS MACRO-ÉCONOMIQUES ET BOUSSOLE DE FLUX (SSOT v4.1.0) :
 - Indice Fear & Greed : {fng['value']}/100 ({fng['classification']}) ➔ {r['cash_posture']}
 - Statut Circuit Breaker BTC : {cb_status} (Var 24h : {cb['btc_24h_pct']:+.2f}%, Seuil : -5.0%)
 - Dominance Bitcoin (BTC.D) : {m['btc_dominance']:.1f}% | Dominance ETH : {m['eth_dominance']:.1f}%
@@ -301,6 +393,10 @@ def format_macro_context_for_prompt():
 - Capitalisation TOTAL3 (Altcoins hors BTC/ETH) : {m['total3_usd_b']:,.1f} Mds $ (Baromètre de liquidité altcoins)
 - Poudre Sèche Stablecoins Globales (USDT/USDC/DAI) : {m['stablecoins_cap_b']:,.1f} Mds $ (Liquidités institutionnelles d'attente)
 - Cible Cash Dynamique Recommandée : {r['target_cash_pct']:.1f}% du portefeuille global
+
+BENCHMARK DES PILIERS D'INFRASTRUCTURE LEADERS DU MARCHÉ (TOP 25-30 HORS MEMES/CEX/STABLES) :
+(À utiliser pour comparer vos actifs CORE actuels et proposer un onboarding/remplacement si un actif passe en EXIT_RECOMMENDED) :
+{pillars_str}
 """
 
 

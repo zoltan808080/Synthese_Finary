@@ -18,17 +18,20 @@ if not BOT_TOKEN or not USER_ID:
     exit(1)
 
 try:
-    # Récupération des logs systemd
-    cmd = "journalctl -u cloudflare.service -n 50 --no-pager"
+    # Récupération des logs systemd (150 lignes pour garantir la capture de l'URL au démarrage)
+    cmd = "journalctl -u cloudflare.service -n 150 --no-pager"
     log_output = subprocess.check_output(cmd, shell=True, text=True)
 
-    # Extraction Regex corrigée
+    # Extraction Regex
     urls = re.findall(r"https://[a-zA-Z0-9-]+\.trycloudflare\.com", log_output)
 
-    if urls:
-        latest_url = urls[-1]
+    # Filtrage : exclusion de l'API interne de Cloudflare
+    tunnel_urls = [u for u in urls if "api.trycloudflare.com" not in u]
+
+    if tunnel_urls:
+        latest_url = tunnel_urls[-1]
         print(f"✅ URL détectée : {latest_url}")
-        
+
         msg = f"🚀 *Nouveau lien Cockpit Crypto :*\n{latest_url}"
         res = requests.post(
             f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage",
@@ -40,7 +43,7 @@ try:
         else:
             print(f"⚠️ Échec envoi Telegram ({res.status_code}) : {res.text}")
     else:
-        print("⚠️ Aucune URL trycloudflare.com trouvée dans les 50 dernières lignes de log.")
+        print("⚠️ Aucune URL trycloudflare.com valide trouvée dans les logs.")
 
 except subprocess.CalledProcessError:
     print("❌ Erreur : Droits insuffisants pour lire journalctl. Recommence avec `sudo`.")
