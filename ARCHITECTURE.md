@@ -1,80 +1,102 @@
-# 📐 Dossier d'Architecture Technique — Cockpit Crypto & Moonbag
+# 📐 Dossier d'Architecture Technique — Synthese_Finary (Crypto & Actions/ETF)
 
-**Version du système :** `v4.0.0` (Institutional Risk, Moteur de Découverte Dynamique du Marché, Boussole de Flux Macro, Tickets d'Ordres Monospace & Gouvernance CORE 1-Click)  
-**Dernière mise à jour :** 9 novembre 2026  
+**Version du système :** `v4.3.1` (Risk-Parity Swing 1–30j, Découverte Dynamique, Boussole Macro, Module Actions/ETF Multi-Devises & Workflow Antigravity/GitHub)  
+**Dernière mise à jour :** 26 décembre 2026  
 **Dépôt Git :** `origin/main` (`zoltan808080/Synthese_Finary`)  
-**Environnement :** VM Linux Debian (`finary-digest-server`, Google Cloud Platform)  
+**Production :** VM Linux Debian `e2-micro` (`finary-digest-server`, GCP `us-central1-a`)  
+**Développement :** Local Windows (Antigravity) ➔ GitHub (`main`) ➔ Déploiement VM (`deploy.sh`)
 
 ---
 
 ## 1. Vue d'ensemble & Philosophie Système
 
-Le **Cockpit Crypto & Moonbag** est une infrastructure autonome de surveillance, de réconciliation comptable temps réel, d'analyse quanti-microstructure, d'arbitrage macro-patrimonial et de gestion dynamique des risques assistée par Intelligence Artificielle (Gemini SSOT).
+**Synthese_Finary** est une infrastructure autonome de suivi patrimonial (~25 k€), de réconciliation temps réel, d'analyse quantitative multi-actifs (Crypto + Actions/ETF) et d'aide à la décision assistée par IA (Gemini).
 
-Le système élimine l'inertie décisionnelle et applique les doctrines de gestion de portefeuille institutionnelles :
-
-* **Moteur de Découverte Dynamique du Marché (`v4.0.0`) :** Remplacement définitif de l'univers restreint des 17 cryptos codées en dur par un scanner temps réel multi-threadé (`market_discovery_engine.py`). Il ingeste l'ensemble des paires spot liquides OKX/Kraken ($\ge 4\text{ M}\$$ de volume 24h), élimine les actions tokenisées (`xStocks`), les commodités (`XAUT/PAXG`), les jetons CEX (`OKB`) et purge automatiquement les 4 poches réelles du portefeuille pour extraire le Top 15 des meilleures asymétries (Rebonds RSI et Momentum Alpha).
-* **Boussole de Flux Macro "Market Compass" (`v3.9.1`) :** Remplacement de l'ancien verrou binaire rigide sur la dominance du Bitcoin (BTC.D $\ge 55\%$) par une lecture croisée intelligente ($\text{BTC.D} \times \Delta\text{BTC}_{24\text{h}}$) répartie en 4 régimes (`RISK_OFF_BLEED`, `BTC_LED_MARKET`, `BALANCED_ROTATION`, `ALT_EXPANSION`). La dominance élevée module la sélectivité Alpha sans interdire structurellement le trading d'opportunité.
-* **Gouvernance CORE 1-Click (`v3.9.0`) :** Parser automatique des propositions de thèses structurées en JSON (`core_proposals`) générées lors des audits macro, permettant une mise à jour instantanée des statuts CORE en base SQLite via un bouton interactif dans le dashboard.
-* **Sentinelle des Actifs Zombies & Anti-Bagholding (`v3.8.0`) :** Routine hebdomadaire (dimanche 20h) de détection de l'attrition d'Alpha face au Bitcoin ($\text{Alpha} \le -15{,}0\%$) avec émission de tickets d'éviction immédiats et respect de 3 garde-fous doctrinaux (verrou d'ancienneté $< 21\text{j}$, immunité des piliers CORE et veto technique de survente $RSI_{\text{1D}} \le 30$).
-* **Fiches d'Ordres Standardisées "Order Tickets" (`v3.7.0`) :** Remplacement des consignes textuelles d'arbitrage par des encadrés pré-mâchés prêts à l'emploi (Exchange, Paire, Type d'ordre Limite, Volume en €, Destination et Confluence) avec stylage terminal monospace dans le dashboard.
-* **Score de Confluence IA 1 à 5 ⭐ (`v3.7.0`) :** Évaluation algorithmique multi-couches (Macro & Flux 30%, RSI Multi-TF 25%, Microstructure 25%, Alpha Benchmark 20%). Seules les recommandations atteignant une note $\ge 4/5$ ⭐ sont exécutoires.
-* **Vigie de Concentration Intra-CORE 35% Max (`v3.6.0`) :** Plafond strict interdisant à un seul actif de dépasser 35% de la valeur de la poche CORE, avec seuil de pré-alerte à 30%, calcul d'écrêtage exact en euros et anti-spam 24h.
-* **Trailing Stop-Loss & High-Water Mark (`v3.5.0`) :** Capture atomique du prix le plus haut atteint (`highest_price_seen`) depuis l'ouverture de chaque trade pour ancrer les Stop-Loss suiveurs sans violer le verrou immuable du *Ratchet*.
-* **Benchmark Bitcoin & Calcul d'Alpha (`v3.4.0`) :** Mesure en direct du coût d'opportunité par rapport au Bitcoin ($\text{Alpha}_{\text{BTC}} = \text{PnL}_{\text{Alt}} - \text{PnL}_{\text{BTC}}$) grâce à l'enregistrement du cours BTC/EUR à l'entrée (`btc_price_entry`).
-* **Isolation Stricte des 4 Poches :** Répartition doctrinale étanche : **Majeures** (BTC/ETH, cible 55%), **CORE** (conviction long terme, cible 22%), **Spéculatif** (Moonbags sous Stop-Loss, cible 10% / max 12%), et **Cash & Stables** (cible nominale 13%, ajustable dynamiquement selon le *Fear & Greed*).
+### Principes Fondamentaux (v4.3.1)
+* **Isolation des 4 Poches Crypto :** Majeures (`55 %`), CORE (`22 %`), Spéculatif Swing 1–30j (`10 %` cible / `12 %` plafond strict), Cash & Stablecoins (`13 %` nominal, dynamique `8–20 %` selon Fear & Greed).
+* **Budget Réellement Déployable :** Toute ouverture spéculative respecte strictement `min(marge_avant_cible_10%, liquidités_totales - réserve_cash_dynamique)` afin de ne jamais entamer le matelas de sécurité.
+* **Risk-Parity & Confluence (`>= 4.2/5 ⭐`) :** Stop-Loss calibré entre `-14 %` et `-17 %`, allocation `150–180 €` pour une perte maximale stricte de **`25 €` par trade**. Seuls les setups `>= 4.2/5 ⭐` (max 2 tickets/cycle) génèrent un ticket d'ordre.
+* **Moteur de Découverte Dynamique :** Scanner spot temps réel OKX/Kraken (`>= 4 M$` vol. 24h) distinguant profils **Momentum** (`Alpha 24h >= +1.5 %`) et **Dip Buyer** (`Alpha 7j >= -8.0 %`, tolérance `Alpha 24h >= -1.5 %`), avec exclusions automatiques (Majeures, CORE, xStocks, commodités, CEX tokens).
+* **Boussole de Flux Macro (*Market Compass*) :** Lecture croisée `BTC.D × ΔBTC_24h` en 4 régimes (`RISK_OFF_BLEED`, `BTC_LED_MARKET`, `BALANCED_ROTATION`, `ALT_EXPANSION`).
+* **Suivi Actions / ETF Multi-Devises :** Monitoring des positions PEA/CTO Finary avec conversion systématique des cotations étrangères (`USD`, `GBP`, `GBp`, `CHF`) en **EUR** pour garantir la cohérence avec les PRU et seuils TP/SL.
+* **Gouvernance & Garde-fous :** Cap intra-CORE `35 %` max (alerte `30 %`), Sentinelle Actifs Zombies hebdomadaire (`Alpha <= -15 %`), Trailing Stop-Loss High-Water Mark et gouvernance CORE 1-Click en SQLite.
 
 ---
 
 ## 2. Cartographie des Fichiers & Composants
 
-### 🎛️ Briques du Système (Production)
+### A. Moteur Crypto & Cockpit Moonbag
+| Fichier | Rôle & Responsabilité |
+| :--- | :--- |
+| **`market_discovery_engine.py`** | Scanner spot multi-threadé OKX/Kraken, filtrage anti-doublon BDD, RSI Wilder (`limit=100`), ATR 14j, Funding 8h, Alpha 24h/7j et calcul du plan Risk-Parity. |
+| **`dashboard.py`** | Interface Web Streamlit Crypto (`streamlit.service`) : allocations, Boussole Macro, vivier dynamique, jauges intra-CORE 35 %, Sentinelle Zombies, génération de prompts et gestion modèles Gemini. |
+| **`crypto_speculative_advisor.py`** | Rapport spéculatif quotidien (19h) : Confluence IA (`>= 4.2/5 ⭐`), tickets d'ordres monospace et envoi Telegram. |
+| **`macro_market_engine.py`** | SSOT Macro : `BTC.D`, `TOTAL3`, Stablecoins globales, Fear & Greed, Circuit Breaker BTC (`-5.0 %`) et note du Pilier Macro. |
+| **`rsi_engine.py`** | Calcul RSI Multi-TF (`15m`, `1h`, `4h`, `1d`) unifié sur **Wilder (`ewm(alpha=1/14)`)** avec `limit=100` bougies OKX. |
+| **`funding_oi_engine.py`** | Microstructure dérivés : Funding Rates 8h et Open Interest (OKX/Kraken). |
+| **`crypto_monitor.py`** | Sentinelle 24/7 (Cron `/15 min`) : surveillance TP1/TP2/SL, Alpha vs BTC, Time-Stop et vigie intra-CORE 35 %. |
+| **`auto_tpsl_engine.py`** & **`run_auto_tpsl.py`** | Recalibrage automatique IA des Stop-Loss / Trailing toutes les 8h pour les lignes `auto_tp_sl = 1`. |
+| **`zombie_sentinel.py`** | Sentinelle hebdomadaire (dim. 20h) : détection d'attrition d'Alpha 30j (`<= -15 %`) avec garde-fous (`< 21j`, immunité CORE, veto `RSI 1D <= 30`). |
+| **`reconciliation_engine.py`** | Rapprochement BDD SQLite vs Exchanges (Kraken/OKX) : détection `GHOST_POSITION`, `VOLUME_MISMATCH`, `MANUAL_TRADE_DETECTED`. |
+| **`exchange_connectors.py`** | Connecteurs directs API (Kraken Spot + Staking, OKX V5, Exodus). |
+| **`db_manager.py`** | Couche CRUD SQLite (`crypto_trading.db`) : Moonbags, FIFO, HWM, métadonnées CORE et suivi zombies. |
 
-| Fichier / Dossier | Rôle & Responsabilité | Version |
-| :--- | :--- | :--- |
-| **`market_discovery_engine.py`** | **Moteur de Découverte Dynamique du Marché** : Scanner spot multi-threadé avec pooling de connexions HTTP (`requests.Session`), filtrage anti-doublon portefeuille BDD, élimination xStocks/CEX et scoring technique (RSI 4h/1D + Funding 8h) avec cache TTL 15 min. | `v4.0.1` |
-| **`dashboard.py`** | **Interface utilisateur Web (Streamlit)** : Cockpit unifié en 5 onglets. Intègre les cartes d'allocations unifiées, la Boussole de Flux Macro, la supervision temps réel du vivier dynamique avec re-scan forcé, les jauges intra-CORE 35%, la Sentinelle Zombies et l'application 1-Click des thèses CORE. | `v4.0.0` |
-| **`crypto_speculative_advisor.py`** | **Moteur de Reporting Quotidien (19h)** : Rapport d'analyse spéculative quotidien injectant le Top 15 découvert dynamiquement, notation de Confluence (1 à 5 ⭐), calcul d'Alpha live et envoi Telegram avec chunking 3900 car. et boutons 1-Click. | `v4.0.0` |
-| **`db_manager.py`** | **Gestionnaire de Base de Données SQLite** : Interface CRUD pour `crypto_trading.db`. Gère les Moonbags, le journal FIFO, les exclusions manuelles, l'hydratation BTC, le High-Water Mark, les métadonnées CORE (`core_assets_metadata`) et l'attrition zombie (`zombie_assets_tracking`). | `v3.8.0` |
-| **`zombie_sentinel.py`** | **Sentinelle Hebdomadaire Actifs Zombies (Cron dim. 20h)** : Analyse l'attrition d'Alpha à 30 jours vs BTC sur l'ensemble des avoirs réels ($\ge 30\text{ €}$), applique les 3 garde-fous doctrinaux (trades récents $<21\text{j}$, immunité piliers CORE, veto RSI 1D) et diffuse les tickets d'éviction sur Telegram. | `v3.8.1` |
-| **`macro_market_engine.py`** | **Source Unique de Vérité Macro & Boussole de Flux (SSOT)** : Calcule le triplet Macro, Fear & Greed, Circuit Breaker BTC (-5.0%), pilote le statut de la Boussole de Flux (*Market Compass*) et calibre la note du Pilier Macro (30% de la Confluence). | `v3.9.1` |
-| **`crypto_monitor.py`** | **Sentinelle Proactive 24/7 (Cron /15 min)** : Surveille le cours des Moonbags (TP1, TP2, SL, Alpha vs BTC, Time-Stop 21j) et pilote la vigie de surconcentration intra-CORE (Cap 35% / Seuil 30%) avec anti-spam 24h et conseils flash via `gemini-3.5-flash-lite`. | `v3.6.0` |
-| **`auto_tpsl_engine.py`** | **Moteur d'Auto-Ajustement TP/SL (IA)** : Recalibrage automatique (Cron 8h / Manuel) des positions en mode `auto_tp_sl = 1`. Ingeste les données spot, l'Alpha vs BTC, le Contexte Macro SSOT, la Microstructure et le RSI. | `v3.5.0` |
-| **`reconciliation_engine.py`** | **Moteur d'Audit BDD vs Exchanges** : Rapprochement automatique sans dépendance MEXC (100% Kraken/OKX). Détecte les `GHOST_POSITION`, `VOLUME_MISMATCH` et onboarde les `MANUAL_TRADE_DETECTED`. | `v3.5.0` |
-| **`prompts/`** | **Dossier des Prompts SSOT (.md)** : Centralisation des rôles IA (`project_rules.md`, `auto_tpsl.md`, `risk_manager.md`, `advisor_speculative.md`, `flash_advice.md`, `macro_arbitrage.md`). | `v4.0.0` |
-| **`prompt_loader.py`** | **Gestionnaire & Chargeur de Prompts** : Importation dynamique des templates Markdown et gestion automatique des sauvegardes `.bak` lors des modifications. | `v1.0.0` |
-| **`gemini_manager.py`** | **Connecteur Centralisé Gemini** : Gestion des appels API, mécanisme de fallback inter-modèles, gestion des timeouts et surcharge de modèles (`model_override`). | `v1.0.0` |
-| **`funding_oi_engine.py`** | **Moteur Microstructure de Marché** : Récupération des Funding Rates (8h) et de l'Open Interest (OI) sur les marchés dérivés OKX/Kraken. | `v1.0.0` |
-| **`rsi_engine.py`** | **Moteur Screener RSI Multi-TF** : Calcul multi-timeframe (15m, 1h, 4h, 1D) pour la Heatmap Streamlit et la détection des zones de survente/surachat. | `v1.0.0` |
-| **`exchange_connectors.py`** | **Connecteurs Exchanges Directs** : Requêtage direct (Kraken Spot + Staking, OKX V5, Exodus) pour extraction des soldes bruts et historiques d'ordres. | `v3.5.0` |
-| **`telegram_finary_bot.py`** | **Bot Telegram Interactif** : Interface de commande distante (`/status`, `/positions`, `/pnl`, `/funding`, `/rsi`, `/audit`) et callbacks de clôture 1-click. | `v3.0.0` |
+### B. Moteur Actions & ETF
+| Fichier | Rôle & Responsabilité |
+| :--- | :--- |
+| **`equity_market_engine.py`** (`v2.2.0`) | Récupération des métriques Actions/ETF (Yahoo Finance) avec **conversion FX systématique vers EUR** (`EURUSD=X`, `EURGBP=X`, `EURCHF=X`, gestion `GBp/100`). |
+| **`equity_monitor.py`** | Surveillance des positions Actions/ETF, déclenchement des alertes TP/SL en EUR et gestion d'état anti-spam (`equity_alerts_state.json`). |
+| **`equity_dashboard.py`** | Interface Web Streamlit Actions/ETF (`equity-streamlit.service`). |
+
+### C. Orchestration, IA, Prompts & Infrastructure
+| Fichier / Dossier | Rôle & Responsabilité |
+| :--- | :--- |
+| **`daily_digest_engine.py`** | Moteur de synthèse matinale globale (Crypto + Actions/ETF 4 poches) et envoi des digests quotidiens. |
+| **`gemini_manager.py`** & **`gemini_resilient.py`** | Connecteurs Gemini centralisés avec fallback multi-modèles et mapping `thinking_level` (`_budget_to_thinking_level`). |
+| **`prompts/`** & **`prompt_loader.py`** | Templates SSOT Markdown (`project_rules.md`, `advisor_speculative.md`, `auto_tpsl.md`, `risk_manager.md`, `flash_advice.md`, `macro_arbitrage.md`). |
+| **`telegram_finary_bot.py`** | Bot Telegram interactif (`/status`, `/positions`, `/pnl`, `/funding`, `/rsi`, `/audit`) et callbacks 1-Click. |
+| **`send_cloudflare_url.py`** | Notification automatique de l'URL de tunnel Cloudflare au redémarrage. |
+| **`AGENTS.md`** & **`deploy.sh`** | Contexte permanent pour Antigravity et script de déploiement automatisé sur la VM. |
 
 ---
 
-## 3. Procédure de Déploiement & Maintenance VM
+## 3. Invariants Techniques Critiques
 
-### Tâches Cron Périodiques
+1. **Conversion FX Actions/ETF (`equity_market_engine.py`) :** Tous les PRU et seuils TP/SL Finary sont stockés en **EUR**. Ne jamais comparer un prix brut USD/GBP/CHF à un seuil EUR.
+2. **Unification RSI Crypto (`rsi_engine.py` & `market_discovery_engine.py`) :** Utiliser exclusivement le **RSI de Wilder** (`ewm(alpha=1/14, adjust=False)`) sur **`limit=100`** bougies pour garantir la convergence entre le screener et la matrice multi-TF.
+3. **Configuration Gemini (`gemini_manager.py` & `daily_digest_engine.py`) :**
+   * Ordre prioritaire : `gemini-helium` (1er), `gemini-4-hydrogen` (2e), puis fallbacks Flash.
+   * Appliquer `thinking_config: {"thinking_level": _budget_to_thinking_level(budget)}` (`1024 -> LOW`) aux modèles **`helium` ET `hydrogen`** (ne jamais transmettre `thinking_budget` en brut).
+4. **Hygiène Git (`.gitignore`) :** Ne jamais versionner `.env`, `jwt.json`, `localCookiesMozilla.txt`, `*.db`, `*.sqlite`, `*.log`, `*.bak`, `portfolio_history.json`, `equity_alerts_state.json`, ni `cloudflare`.
 
+---
+
+## 4. Déploiement & Maintenance VM
+
+### Services Systemd
+* **`streamlit.service`** : Dashboard Crypto (`dashboard.py`) — à redémarrer après toute modif sur `dashboard.py`, `rsi_engine.py` ou `market_discovery_engine.py`.
+* **`equity-streamlit.service`** : Dashboard Actions/ETF (`equity_dashboard.py`) — à redémarrer après toute modif sur `equity_*.py` ou `gemini_manager.py`.
+
+### Tâches Cron Principales
 ```bash
-# Sentinelle 24/7 des positions ouvertes et vigie de concentration CORE 35%
+# Sentinelle crypto 24/7 et vigie intra-CORE 35 %
 */15 * * * * cd /home/gregoire_senant/Synthese_finary && nice -n 19 ./venv/bin/python3 crypto_monitor.py >> crypto_monitor.log 2>&1
 
-# Recalibrage IA des Stop-Loss et Trailing (aux clôtures de Funding Rate 8h)
+# Recalibrage IA des Stop-Loss et Trailing (clôtures Funding 8h)
 0 */8 * * * cd /home/gregoire_senant/Synthese_finary && nice -n 19 ./venv/bin/python3 auto_tpsl_engine.py >> auto_tpsl.log 2>&1
 
-# Briefing spéculatif quotidien avec Découverte Dynamique, Confluence et Tickets d'Ordres
+# Briefing spéculatif quotidien (19h)
 0 19 * * * cd /home/gregoire_senant/Synthese_finary && nice -n 19 ./venv/bin/python3 crypto_speculative_advisor.py >> cron_crypto.log 2>&1
 
-# Sentinelle hebdomadaire des Actifs Zombies et Anti-Bagholding (Dimanche 20h00)
+# Sentinelle hebdomadaire Actifs Zombies (Dimanche 20h)
 0 20 * * 0 cd /home/gregoire_senant/Synthese_finary && nice -n 19 ./venv/bin/python3 zombie_sentinel.py >> zombie_sentinel.log 2>&1
-Commandes de Validation Opérationnelle
-Bash
-# Compilation et validation de syntaxe de tous les modules
-./venv/bin/python3 -m py_compile dashboard.py market_discovery_engine.py crypto_speculative_advisor.py db_manager.py macro_market_engine.py crypto_monitor.py zombie_sentinel.py
+```
 
-# Test direct de la découverte dynamique
-./venv/bin/python3 market_discovery_engine.py
+### Validation & Déploiement Rapide
+```bash
+# Déploiement complet depuis GitHub (pull + py_compile + restart services)
+~/Synthese_finary/deploy.sh
 
-# Redémarrage à chaud de l'interface utilisateur Streamlit
-sudo systemctl restart streamlit.service
-sudo systemctl status streamlit.service --no-pager
+# Vérification manuelle des services
+sudo systemctl status streamlit.service equity-streamlit.service --no-pager
+```
