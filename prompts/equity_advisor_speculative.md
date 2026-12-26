@@ -31,3 +31,4 @@ Pour toute recommandation concrète (achat sur repli RSI, écrêtage TP1, ou év
 │ Financement   : [Espèces Courtage | Surplus Livret A]  │
 │ Conviction    : [X/5 ⭐] — [Rationale technique/macro]  │
 └────────────────────────────────────────────────────────┘
+```

@@ -93,3 +93,5 @@ Pour chaque setup validant **au moins 4.2/5 ⭐** (et si l'enveloppe < 12%), gé
 └────────────────────────────────────────────────────────┘
 ```
 *(Si aucun setup n'atteint 4.2/5 ⭐ ou si l'enveloppe > 12%, indiquer explicitement la raison du maintien en Watchlist).*
+
+*(Note format : si l'appelant exige une sortie JSON structurée avec `report_markdown` et `recommendations`, encapsule ce rapport Markdown dans `report_markdown` et renseigne `recommendations` avec les prix en EUR).*

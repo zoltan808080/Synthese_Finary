@@ -115,11 +115,11 @@ Génère pour chaque action validée ($\ge 4.2/5$ ⭐) une fiche d'ordre copiabl
 
 ```
 
-#### 5. 🤖 PROPOSITIONS DE QUALIFICATION CORE (FORMAT MACHINE JSON v4.1.0)
+#### 5. 🤖 PROPOSITIONS DE QUALIFICATION CORE (FORMAT MACHINE JSON v4.3.1)
 
 Termine impérativement par l'objet JSON unique ci-dessous. En cas d'entrée d'un nouveau pilier, ajoute son ticker avec le statut `"ACTIVE"` et sa note de thèse :
 
-```
+```json
 {
   "core_proposals": {
     "SYMBOLE1": {
@@ -132,7 +132,6 @@ Termine impérativement par l'objet JSON unique ci-dessous. En cas d'entrée d'u
     }
   }
 }
-
 ```
 
 *(Statuts valides : `"ACTIVE"`, `"WATCHLIST_TRIM"`, `"EXIT_RECOMMENDED"`).*

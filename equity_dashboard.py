@@ -314,6 +314,12 @@ def extract_equity_proposals_from_text(text: str):
             return json.loads(match.group(1)).get("equity_proposals")
         except Exception:
             pass
+    match2 = re.search(r'(\{[\s\S]*?"equity_proposals"[\s\S]*?\})', text)
+    if match2:
+        try:
+            return json.loads(match2.group(1)).get("equity_proposals")
+        except Exception:
+            pass
     return None
 
 
