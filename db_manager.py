@@ -9,9 +9,8 @@ DB_PATH = os.path.expanduser("~/Synthese_finary/crypto_trading.db")
 
 
 def _connect():
-    """Connexion SQLite sécurisée en mode WAL avec busy_timeout pour éviter les verrous multi-processus."""
+    """Connexion SQLite sécurisée avec busy_timeout (le mode WAL est activé dans init_db)."""
     conn = sqlite3.connect(DB_PATH, timeout=30.0)
-    conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA busy_timeout=30000")
     conn.execute("PRAGMA synchronous=NORMAL")
     return conn
@@ -59,6 +58,7 @@ def init_zombie_tracking_db():
 def init_db():
     """Initialise l'ensemble des tables SQLite et applique les migrations douces."""
     conn = _connect()
+    conn.execute("PRAGMA journal_mode=WAL")
     cursor = conn.cursor()
 
     # 1. Table des positions spéculatives (Moonbag)
@@ -234,17 +234,20 @@ def update_zombie_record(
 
 def get_active_zombies():
     """Récupère l'inventaire des actifs zombies actuellement identifiés, triés par sous-performance."""
-    init_zombie_tracking_db()
     conn = _connect()
-    cursor = conn.cursor()
-    cursor.execute("""
-        SELECT symbol, exchange, alpha_30d, token_pnl_30d, btc_pnl_30d, current_val_eur, rsi_1d, severity, detected_at, last_alerted 
-        FROM zombie_assets_tracking 
-        ORDER BY alpha_30d ASC
-    """)
-    rows = cursor.fetchall()
-    conn.close()
-    return rows
+    try:
+        cursor = conn.cursor()
+        cursor.execute("""
+            SELECT symbol, exchange, alpha_30d, token_pnl_30d, btc_pnl_30d, current_val_eur, rsi_1d, severity, detected_at, last_alerted 
+            FROM zombie_assets_tracking 
+            ORDER BY alpha_30d ASC
+        """)
+        return cursor.fetchall()
+    except sqlite3.OperationalError:
+        init_zombie_tracking_db()
+        return []
+    finally:
+        conn.close()
 
 
 def clear_zombie_record(symbol: str):
@@ -266,14 +269,18 @@ def clear_zombie_record(symbol: str):
 
 def get_all_core_metadata() -> dict:
     """Récupère l'ensemble des statuts qualitatifs et thèses des actifs CORE sous forme de dictionnaire."""
-    init_core_metadata_table()
     conn = _connect()
-    cursor = conn.cursor()
-    cursor.execute(
-        "SELECT symbol, thesis_status, target_weight_pct, notes FROM core_assets_metadata"
-    )
-    rows = cursor.fetchall()
-    conn.close()
+    try:
+        cursor = conn.cursor()
+        cursor.execute(
+            "SELECT symbol, thesis_status, target_weight_pct, notes FROM core_assets_metadata"
+        )
+        rows = cursor.fetchall()
+    except sqlite3.OperationalError:
+        init_core_metadata_table()
+        return {}
+    finally:
+        conn.close()
     return {
         row[0]: {
             "thesis_status": row[1] or "ACTIVE",

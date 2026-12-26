@@ -67,7 +67,7 @@ def run_equity_monitor():
         return
 
     tickers = [p[2] for p in positions if p[2]]
-    metrics_map = fetch_bulk_equity_metrics(tickers)
+    metrics_map = fetch_bulk_equity_metrics(tickers, include_intraday=False)
     state = load_alert_state()
     now = time.time()
 

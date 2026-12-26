@@ -198,12 +198,12 @@ def compute_holding_days(taken_at_val) -> int:
     return 0
 
 
-@st.cache_data(ttl=15, show_spinner=False)
+@st.cache_data(ttl=15, max_entries=4, show_spinner=False)
 def get_cached_open_positions():
     return get_open_positions()
 
 
-@st.cache_data(ttl=900, show_spinner=False)
+@st.cache_data(ttl=900, max_entries=4, show_spinner=False)
 def get_cached_dynamic_candidates(top_n=15, min_volume_usd=4_000_000):
     if DISCOVERY_ENGINE_AVAILABLE:
         try:
@@ -213,7 +213,7 @@ def get_cached_dynamic_candidates(top_n=15, min_volume_usd=4_000_000):
     return [], []
 
 
-@st.cache_data(ttl=300, show_spinner=False)
+@st.cache_data(ttl=300, max_entries=4, show_spinner=False)
 def get_cached_complete_macro_context():
     """Source Unique de Vérité (SSOT) pour le Contexte Macro complet (Cache 5 min)."""
     if MACRO_ENGINE_AVAILABLE:
@@ -237,7 +237,7 @@ def get_cached_complete_macro_context():
     }
 
 
-@st.cache_data(ttl=300, show_spinner=False)
+@st.cache_data(ttl=300, max_entries=4, show_spinner=False)
 def get_cached_fear_and_greed():
     if MACRO_ENGINE_AVAILABLE:
         try:
@@ -252,7 +252,7 @@ def get_cached_fear_and_greed():
     return {"value": 50, "classification": "Neutral"}
 
 
-@st.cache_data(ttl=300, show_spinner=False)
+@st.cache_data(ttl=300, max_entries=4, show_spinner=False)
 def get_cached_circuit_breaker():
     if MACRO_ENGINE_AVAILABLE:
         try:
@@ -280,7 +280,7 @@ def color_rsi(val):
     return ""
 
 
-@st.cache_data(ttl=120, show_spinner=False)
+@st.cache_data(ttl=120, max_entries=8, show_spinner=False)
 def get_cached_market_tech_micro_context(symbols_tuple):
     symbols_list = list(symbols_tuple)
 
@@ -558,23 +558,23 @@ def fetch_live_price(sym, exch):
     clean_exch = str(exch).upper().strip() if exch else ""
     if clean_sym in ["EUR", "USD"]:
         return 1.0 if clean_sym == "EUR" else (1.0 / eur_usd_rate)
+    if clean_sym in _bulk_prices_map and _bulk_prices_map[clean_sym] is not None and _bulk_prices_map[clean_sym] > 0:
+        return _bulk_prices_map[clean_sym]
     if clean_exch:
         res_exch = fetch_live_price_cached(sym, exch, eur_usd_rate)
         if res_exch is not None and res_exch > 0:
             return res_exch
-    if clean_sym in _bulk_prices_map and _bulk_prices_map[clean_sym] is not None:
-        return _bulk_prices_map[clean_sym]
     return fetch_live_price_cached(sym, exch, eur_usd_rate)
 
 
-@st.cache_data(ttl=60, show_spinner=False)
+@st.cache_data(ttl=60, max_entries=8, show_spinner=False)
 def fetch_bulk_live_prices(symbols_tuple, pos_exch_tuple, eur_usd_rate):
     symbols_list = list(symbols_tuple)
     pos_exch_map = dict(pos_exch_tuple)
     prices = {}
     if not symbols_list:
         return prices
-    with ThreadPoolExecutor(max_workers=min(8, len(symbols_list))) as executor:
+    with ThreadPoolExecutor(max_workers=min(5, len(symbols_list))) as executor:
         future_to_sym = {
             executor.submit(fetch_live_price_cached, sym, pos_exch_map.get(sym, ""), eur_usd_rate): sym
             for sym in symbols_list
@@ -588,21 +588,40 @@ def fetch_bulk_live_prices(symbols_tuple, pos_exch_tuple, eur_usd_rate):
     return prices
 
 
-@st.cache_data(ttl=60, show_spinner=False)
+@st.cache_data(ttl=60, max_entries=4, show_spinner=False)
 def get_cached_crypto_balances():
     return get_all_exchange_crypto_balances()
 
 
-@st.cache_data(ttl=60, show_spinner=False)
+@st.cache_data(ttl=60, max_entries=4, show_spinner=False)
 def get_cached_verified_cash():
     return get_total_verified_cash()
 
 
-@st.cache_data(ttl=120, show_spinner=False)
+@st.cache_data(ttl=120, max_entries=4, show_spinner=False)
 def get_cached_reconciliation_audit():
     if RECONCILIATION_ENGINE_AVAILABLE:
         return audit_database_vs_exchanges()
     return []
+
+
+@st.cache_data(ttl=120, max_entries=8, show_spinner="Calcul des indicateurs RSI...")
+def get_cached_rsi_matrix(symbols_tuple):
+    return build_rsi_heatmap_dataframe(list(symbols_tuple))
+
+
+@st.cache_data(ttl=60, max_entries=4, show_spinner=False)
+def get_cached_crypto_categories():
+    if EXPERT_ENGINE_AVAILABLE:
+        return calculate_unfied_crypto_categories()
+    return {"speculative_pct": 10.0}
+
+
+@st.cache_data(ttl=300, max_entries=4, show_spinner=False)
+def get_cached_macro_prompt_block():
+    if MACRO_ENGINE_AVAILABLE:
+        return format_macro_context_for_prompt()
+    return ""
 
 
 def send_telegram_notify(text):
@@ -621,16 +640,22 @@ def send_telegram_notify(text):
         pass
 
 
-init_db()
+@st.cache_resource
+def _ensure_crypto_db_initialized():
+    init_db()
+    return True
 
-st.title("🚀 Cockpit Spéculatif & Swing 1–30j — Dashboard Analytics (v4.1.0)")
+
+_ensure_crypto_db_initialized()
+
+st.title("🚀 Cockpit Spéculatif & Swing 1–30j — Dashboard Analytics (v4.3.1)")
 st.markdown(
     "*Suivi multi-exchange temps réel, Découverte Dynamique du Marché, Boussole Macro, Benchmark BTC (Alpha), Vigie CORE 35% & Thèses CORE 1-Click*"
 )
 st.markdown("---")
 
 
-@st.cache_data(ttl=300, show_spinner=False)
+@st.cache_data(ttl=300, max_entries=4, show_spinner=False)
 def get_live_eur_usd_rate():
     try:
         res = requests.get(
@@ -750,10 +775,16 @@ try:
 except Exception:
     _balances_pre = {}
 
-_pos_exch_pairs = tuple(sorted([
-    (str(_p[1]).upper().replace("USDT", "").replace("EUR", "").strip(), str(_p[2]).upper().strip())
-    for _p in (_open_pos_pre or []) if len(_p) > 2 and _p[1] and _p[2]
-]))
+_pos_exch_dict = {}
+for _asset_b, _info_b in (_balances_pre or {}).items():
+    _sym_b = str(_asset_b).upper().strip()
+    _exch_b = str(_info_b.get("exchange", "")).upper().strip() if isinstance(_info_b, dict) else ""
+    if _sym_b and _exch_b and _sym_b not in ["USDT", "USDC", "EUR", "USD"]:
+        _pos_exch_dict[_sym_b] = _exch_b
+for _p in (_open_pos_pre or []):
+    if len(_p) > 2 and _p[1] and _p[2]:
+        _pos_exch_dict[str(_p[1]).upper().replace("USDT", "").replace("EUR", "").strip()] = str(_p[2]).upper().strip()
+_pos_exch_pairs = tuple(sorted(_pos_exch_dict.items()))
 _bulk_prices_map = (
     fetch_bulk_live_prices(tuple(sorted(list(active_symbols_set))), _pos_exch_pairs, eur_usd_rate)
     if active_symbols_set
@@ -2133,15 +2164,11 @@ elif active_view == "🔔 Centre d'Alertes":
             | {"BTC", "ETH", "SOL"}
         )
 
-        @st.cache_data(ttl=120, show_spinner="Calcul des indicateurs RSI...")
-        def get_cached_rsi_matrix(symbols):
-            return build_rsi_heatmap_dataframe(symbols)
-
         if st.button("🔄 Actualiser la Heatmap RSI"):
             get_cached_rsi_matrix.clear()
             st.rerun()
 
-        df_rsi = get_cached_rsi_matrix(tracked_symbols)
+        df_rsi = get_cached_rsi_matrix(tuple(sorted(tracked_symbols)))
 
         if not df_rsi.empty:
             styled_df = df_rsi.style.map(color_rsi, subset=["15m", "1h", "4h", "1d"])
@@ -2169,7 +2196,7 @@ elif active_view == "🔔 Centre d'Alertes":
     alerts_list = []
     if EXPERT_ENGINE_AVAILABLE:
         try:
-            spec_pct = calculate_unfied_crypto_categories().get("speculative_pct", 10.0)
+            spec_pct = get_cached_crypto_categories().get("speculative_pct", 10.0)
         except Exception:
             spec_pct = 10.0
     else:
@@ -2396,7 +2423,7 @@ elif active_view == "🤖 Assistant IA Pro":
     is_crash, crash_pct = get_cached_circuit_breaker()
 
     macro_prompt_block = (
-        format_macro_context_for_prompt()
+        get_cached_macro_prompt_block()
         if MACRO_ENGINE_AVAILABLE
         else f"DONNÉES DU MARCHÉ ET CONTEXTE MACRO :\n- Statut Circuit Breaker : {'🚨 DEFENSIVE MODE' if is_crash else '✅ NORMAL'} (Var BTC 24h : {crash_pct:+.2f}%)\n- Indice Fear & Greed : {fng_data['value']}/100 ({fng_data['classification']})"
     )

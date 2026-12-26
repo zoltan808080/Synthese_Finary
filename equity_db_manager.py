@@ -19,7 +19,6 @@ DB_PATH = os.getenv("EQUITY_DB_PATH", "equity_wealth.db")
 
 def get_connection():
     conn = sqlite3.connect(DB_PATH, timeout=30.0)
-    conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA busy_timeout=15000")
     conn.execute("PRAGMA synchronous=NORMAL")
     return conn
@@ -27,6 +26,7 @@ def get_connection():
 
 def init_equity_db():
     conn = get_connection()
+    conn.execute("PRAGMA journal_mode=WAL")
     c = conn.cursor()
 
     # 1. Référentiel de classification des lignes Finary & Tickers Yahoo Finance

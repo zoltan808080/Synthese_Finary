@@ -428,46 +428,67 @@ calculate_exact_crypto_categories = calculate_unified_crypto_categories
 def build_dynamic_market_context(open_pos_list, dynamic_candidates):
     """
     Construit le bloc technique (RSI Multi-TF & Microstructure Funding/OI)
-    sur l'univers dynamique combiné : positions ouvertes + candidats découverts.
+    en réutilisant les métriques déjà calculées par market_discovery_engine pour les candidats
+    (évite ~120-160 appels HTTP redondants sur la VM e2-micro).
     """
-    all_symbols = set()
+    cand_by_sym = {
+        str(c["symbol"]).upper().strip(): c
+        for c in (dynamic_candidates or [])
+        if isinstance(c, dict) and c.get("symbol")
+    }
+
+    extra_symbols = {"BTC", "ETH", "SOL"}
     for p in open_pos_list:
         if isinstance(p, dict) and "symbole" in p:
-            all_symbols.add(p["symbole"])
+            extra_symbols.add(str(p["symbole"]).upper().strip())
         elif isinstance(p, (list, tuple)) and len(p) > 1 and p[1]:
-            all_symbols.add(str(p[1]).upper().replace("USDT", "").replace("EUR", "").strip())
+            extra_symbols.add(str(p[1]).upper().replace("USDT", "").replace("EUR", "").strip())
 
-    for c in dynamic_candidates:
-        all_symbols.add(c["symbol"])
+    # Ne requêter RSI/Funding que pour les symboles non déjà enrichis par la découverte
+    syms_to_fetch = sorted(s for s in extra_symbols if s not in cand_by_sym)
 
-    all_symbols.update({"BTC", "ETH", "SOL"})
-    sorted_syms = sorted(list(all_symbols))
-
-    rsi_str = "RSI Non disponible"
-    if RSI_ENGINE_AVAILABLE:
+    rsi_lines = []
+    if RSI_ENGINE_AVAILABLE and syms_to_fetch:
         try:
-            df_rsi = build_rsi_heatmap_dataframe(sorted_syms)
+            df_rsi = build_rsi_heatmap_dataframe(syms_to_fetch)
             if not df_rsi.empty:
-                rsi_str = df_rsi.to_string(index=False)
+                rsi_lines.append(df_rsi.to_string(index=False))
         except Exception as e:
             logging.warning(f"⚠️ Erreur RSI engine : {e}")
 
-    foi_str = "Microstructure Non disponible"
-    if FUNDING_ENGINE_AVAILABLE:
+    if cand_by_sym:
+        cand_rsi_rows = [
+            f"• {sym}: 1h={c.get('rsi_1h', 50.0):.1f} | 4h={c.get('rsi_4h', 50.0):.1f} | 1D={c.get('rsi_1d', 50.0):.1f} | ATR14={c.get('atr_14d_pct', 0.0):.1f}%"
+            for sym, c in sorted(cand_by_sym.items())
+        ]
+        rsi_lines.append("Candidats Découverte (pré-calculés OKX Wilder limit=100) :\n" + "\n".join(cand_rsi_rows))
+
+    rsi_str = "\n\n".join(rsi_lines) if rsi_lines else "RSI Non disponible"
+
+    foi_lines = []
+    if FUNDING_ENGINE_AVAILABLE and syms_to_fetch:
         try:
-            foi_data = get_funding_oi_summary(sorted_syms)
+            foi_data = get_funding_oi_summary(syms_to_fetch)
             if foi_data and "pairs" in foi_data and foi_data["pairs"]:
-                df_foi = foi_data.get("pairs", [])
-                lines = [
-                    f"Funding Rate Moyen (8h) : {foi_data.get('avg_funding_rate', 0):+.4f}%",
-                    f"Open Interest Total : {foi_data.get('total_open_interest_usd', 0)/1e6:,.1f} M$",
-                    f"Paires en Surchauffe Longs (>+0.03%) : {foi_data.get('overheated_longs_count', 0)} | Squeeze Potentiels (<-0.01%) : {foi_data.get('short_squeeze_count', 0)}\n"
-                ]
-                for p_item in df_foi[:15]:
-                    lines.append(f"• {p_item.get('symbol')} ({p_item.get('exchange')}) : FR 8h={p_item.get('funding_rate_8h_pct', 0):+.4f}% | OI={p_item.get('open_interest_usd', 0)/1e6:,.1f}M$ | Biais={p_item.get('bias_status')}")
-                foi_str = "\n".join(lines)
+                foi_lines.append(
+                    f"Positions & Benchmarks — FR Moyen (8h) : {foi_data.get('avg_funding_rate', 0):+.4f}% | "
+                    f"OI Total : {foi_data.get('total_open_interest_usd', 0)/1e6:,.1f} M$"
+                )
+                for p_item in foi_data["pairs"][:10]:
+                    foi_lines.append(
+                        f"• {p_item.get('symbol')} ({p_item.get('exchange')}) : FR 8h={p_item.get('funding_rate_8h_pct', 0):+.4f}% | "
+                        f"OI={p_item.get('open_interest_usd', 0)/1e6:,.1f}M$ | Biais={p_item.get('bias_status')}"
+                    )
         except Exception as e:
             logging.warning(f"⚠️ Erreur Funding engine : {e}")
+
+    if cand_by_sym:
+        foi_lines.append("Candidats Découverte (Funding 8h OKX pré-calculé) :")
+        for sym, c in sorted(cand_by_sym.items()):
+            fr = float(c.get("funding_8h_pct", 0.0))
+            foi_lines.append(f"• {sym} (OKX) : FR 8h={fr:+.4f}%")
+
+    foi_str = "\n".join(foi_lines) if foi_lines else "Microstructure Non disponible"
 
     return f"""
 ---

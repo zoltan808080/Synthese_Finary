@@ -277,7 +277,7 @@ def _select_rotating_batch(pool: dict, max_per_region: int = 30) -> dict:
     return {t: pool[t] for t in chosen}
 
 
-def get_dynamic_equity_candidates(top_spec=8, top_core=8, force_refresh=False):
+def get_dynamic_equity_candidates(top_spec=8, top_core=8, force_refresh=False, force_refresh_index=False):
     now = time.time()
     if not force_refresh and _CACHE["data"] and (now - _CACHE["ts"] < CACHE_TTL_SEC):
         return _CACHE["data"]
@@ -285,7 +285,7 @@ def get_dynamic_equity_candidates(top_spec=8, top_core=8, force_refresh=False):
     owned_tickers = _get_all_owned_tickers()
     core_keys_upper = {k.upper() for k in CORE_ETF_UNIVERSE}
 
-    full_spec_universe = load_speculative_universe(force_refresh_index=force_refresh)
+    full_spec_universe = load_speculative_universe(force_refresh_index=force_refresh_index)
     # Exclure les titres déjà détenus ET les Blue Chips réservées à la poche CORE
     eligible_spec = {
         t: name

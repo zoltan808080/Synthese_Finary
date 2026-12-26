@@ -1,14 +1,16 @@
+from concurrent.futures import ThreadPoolExecutor
 import pandas as pd
 import requests
 
 
-def fetch_okx_funding_and_oi(symbol: str) -> dict:
+def fetch_okx_funding_and_oi(symbol: str, session: requests.Session | None = None) -> dict:
   """Récupère le Funding Rate et l'Open Interest pour un contrat SWAP USDT OKX."""
   clean_sym = symbol.upper().replace("USDT", "").replace("EUR", "").strip()
   inst_id = f"{clean_sym}-USDT-SWAP"
 
   funding_rate = None
   open_interest_usd = None
+  client = session or requests
 
   # 1. Récupération du Funding Rate (essai eea.okx.com puis www.okx.com)
   for domain in ["eea.okx.com", "www.okx.com"]:
@@ -16,7 +18,7 @@ def fetch_okx_funding_and_oi(symbol: str) -> dict:
       url_funding = (
           f"https://{domain}/api/v5/public/funding-rate?instId={inst_id}"
       )
-      res = requests.get(url_funding, timeout=2.0)
+      res = client.get(url_funding, timeout=2.0)
       if res.status_code == 200:
         data = res.json().get("data", [])
         if data:
@@ -31,7 +33,7 @@ def fetch_okx_funding_and_oi(symbol: str) -> dict:
   for domain in ["eea.okx.com", "www.okx.com"]:
     try:
       url_oi = f"https://{domain}/api/v5/public/open-interest?instId={inst_id}"
-      res = requests.get(url_oi, timeout=2.0)
+      res = client.get(url_oi, timeout=2.0)
       if res.status_code == 200:
         data = res.json().get("data", [])
         if data:
@@ -64,16 +66,27 @@ def fetch_okx_funding_and_oi(symbol: str) -> dict:
 
 
 def build_funding_oi_dataframe(symbols: list) -> pd.DataFrame:
-  """Génère un tableau récapitulatif pour une liste de symboles."""
-  records = []
+  """Génère un tableau récapitulatif en parallèle maîtrisé (pool HTTP réutilisé, 4 workers)."""
+  clean_syms = []
+  seen = set()
   for sym in symbols:
     clean_sym = sym.upper().replace("USDT", "").replace("EUR", "").strip()
-    if clean_sym in ["USDT", "USDC", "EUR", "USD"]:
+    if clean_sym in ["USDT", "USDC", "EUR", "USD"] or clean_sym in seen:
       continue
-    records.append(fetch_okx_funding_and_oi(clean_sym))
+    seen.add(clean_sym)
+    clean_syms.append(clean_sym)
 
-  df = pd.DataFrame(records)
-  return df
+  if not clean_syms:
+    return pd.DataFrame()
+
+  def _fetch_one(clean_sym: str) -> dict:
+    with requests.Session() as sess:
+      return fetch_okx_funding_and_oi(clean_sym, session=sess)
+
+  with ThreadPoolExecutor(max_workers=min(4, len(clean_syms))) as executor:
+    records = list(executor.map(_fetch_one, clean_syms))
+
+  return pd.DataFrame(records)
 
 
 def get_funding_oi_summary(symbols: list = None) -> dict:

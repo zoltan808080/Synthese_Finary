@@ -42,7 +42,7 @@ def run_equity_auto_tpsl_cycle(manual_trigger=False):
         return {"updated_count": 0, "logs": logs}
 
     tickers = [p[2] for p in auto_positions if p[2]]
-    metrics_map = fetch_bulk_equity_metrics(tickers)
+    metrics_map = fetch_bulk_equity_metrics(tickers, include_intraday=False)
     compass = get_equity_macro_compass()
 
     payload = []

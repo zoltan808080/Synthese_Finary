@@ -9,13 +9,13 @@ import requests
 from dotenv import load_dotenv
 
 from db_manager import (
+    _connect,
     get_open_positions,
     init_db,
     update_alert_status,
     update_highest_price_seen,
     update_trade_step,
 )
-from gemini_manager import call_gemini_with_fallback
 from prompt_loader import get_system_prompt
 
 load_dotenv()
@@ -53,7 +53,7 @@ def get_usd_to_eur_rate():
     if _CACHED_USD_EUR_RATE is not None:
         return _CACHED_USD_EUR_RATE
     try:
-        res = requests.get(
+        res = _HTTP_SESSION.get(
             "https://www.okx.com/api/v5/market/ticker?instId=USDC-EUR", timeout=3
         )
         if res.status_code == 200:
@@ -65,7 +65,7 @@ def get_usd_to_eur_rate():
         pass
 
     try:
-        res = requests.get(
+        res = _HTTP_SESSION.get(
             "https://api.kraken.com/0/public/Ticker?pair=EURUSDT", timeout=3
         )
         if res.status_code == 200:
@@ -99,7 +99,7 @@ def get_live_price(symbol, exchange):
     if "KRAKEN" in exchange_upper:
         for pair in [f"{symbol_upper}EUR", f"X{symbol_upper}ZEUR"]:
             try:
-                res = requests.get(
+                res = _HTTP_SESSION.get(
                     f"https://api.kraken.com/0/public/Ticker?pair={pair}",
                     headers=headers,
                     timeout=3,
@@ -114,7 +114,7 @@ def get_live_price(symbol, exchange):
 
         for pair in [f"{symbol_upper}USDT", f"{symbol_upper}USD"]:
             try:
-                res = requests.get(
+                res = _HTTP_SESSION.get(
                     f"https://api.kraken.com/0/public/Ticker?pair={pair}",
                     headers=headers,
                     timeout=3,
@@ -130,7 +130,7 @@ def get_live_price(symbol, exchange):
     # 2. OKX
     if "OKX" in exchange_upper:
         try:
-            res = requests.get(
+            res = _HTTP_SESSION.get(
                 f"https://www.okx.com/api/v5/market/ticker?instId={symbol_upper}-EUR",
                 headers=headers,
                 timeout=3,
@@ -144,7 +144,7 @@ def get_live_price(symbol, exchange):
 
         for inst_id in [f"{symbol_upper}-USDC", f"{symbol_upper}-USDT"]:
             try:
-                res = requests.get(
+                res = _HTTP_SESSION.get(
                     f"https://www.okx.com/api/v5/market/ticker?instId={inst_id}",
                     headers=headers,
                     timeout=3,
@@ -161,7 +161,7 @@ def get_live_price(symbol, exchange):
     for cg_id in dict.fromkeys(cg_ids):
         try:
             url = f"https://api.coingecko.com/api/v3/simple/price?ids={cg_id}&vs_currencies=eur"
-            res = requests.get(url, headers=headers, timeout=4)
+            res = _HTTP_SESSION.get(url, headers=headers, timeout=4)
             if res.status_code == 200:
                 data = res.json()
                 if cg_id in data and "eur" in data[cg_id]:
@@ -197,6 +197,7 @@ def get_flash_ai_advice(
 - Événement déclencheur : {event_type}"""
 
     try:
+        from gemini_manager import call_gemini_with_fallback
         response_text, used_model = call_gemini_with_fallback(
             prompt_text=user_payload,
             system_instruction=system_prompt,
@@ -231,7 +232,7 @@ def send_alert_telegram(text, rec_id=None):
         payload["reply_markup"] = {"inline_keyboard": inline_keyboard}
 
     try:
-        res = requests.post(url, json=payload, timeout=10)
+        res = _HTTP_SESSION.post(url, json=payload, timeout=10)
         if res.status_code != 200:
             payload_plain = {
                 "chat_id": ALLOWED_USER_ID,
@@ -239,7 +240,7 @@ def send_alert_telegram(text, rec_id=None):
             }
             if rec_id is not None:
                 payload_plain["reply_markup"] = {"inline_keyboard": inline_keyboard}
-            requests.post(url, json=payload_plain, timeout=10)
+            _HTTP_SESSION.post(url, json=payload_plain, timeout=10)
     except Exception as e:
         logging.error(f"❌ Erreur envoi alerte Telegram : {e}")
 
@@ -250,30 +251,33 @@ def send_alert_telegram(text, rec_id=None):
 
 def init_core_alerts_db():
     """Initialise la table locale de suivi anti-spam des alertes CORE."""
-    conn = sqlite3.connect(DB_PATH, timeout=30.0)
-    cursor = conn.cursor()
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS core_concentration_alerts (
-            symbol TEXT PRIMARY KEY,
-            level TEXT,
-            last_alerted TIMESTAMP
-        )
-    """)
-    conn.commit()
-    conn.close()
+    conn = _connect()
+    try:
+        cursor = conn.cursor()
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS core_concentration_alerts (
+                symbol TEXT PRIMARY KEY,
+                level TEXT,
+                last_alerted TIMESTAMP
+            )
+        """)
+        conn.commit()
+    finally:
+        conn.close()
 
 
 def should_send_core_alert(symbol: str, level: str) -> bool:
     """Détermine si l'alerte de concentration doit être émise (Anti-spam 24h & escalade)."""
-    init_core_alerts_db()
-    conn = sqlite3.connect(DB_PATH, timeout=30.0)
-    cursor = conn.cursor()
-    cursor.execute(
-        "SELECT level, last_alerted FROM core_concentration_alerts WHERE symbol = ?",
-        (symbol.upper(),),
-    )
-    row = cursor.fetchone()
-    conn.close()
+    conn = _connect()
+    try:
+        cursor = conn.cursor()
+        cursor.execute(
+            "SELECT level, last_alerted FROM core_concentration_alerts WHERE symbol = ?",
+            (symbol.upper(),),
+        )
+        row = cursor.fetchone()
+    finally:
+        conn.close()
 
     if not row:
         return True
@@ -297,37 +301,45 @@ def should_send_core_alert(symbol: str, level: str) -> bool:
 
 def record_core_alert(symbol: str, level: str):
     """Enregistre le niveau et l'horodatage de l'alerte CORE émise."""
-    init_core_alerts_db()
-    conn = sqlite3.connect(DB_PATH, timeout=30.0)
-    cursor = conn.cursor()
-    cursor.execute(
-        """
-        INSERT INTO core_concentration_alerts (symbol, level, last_alerted)
-        VALUES (?, ?, ?)
-        ON CONFLICT(symbol) DO UPDATE SET level = excluded.level, last_alerted = excluded.last_alerted
-    """,
-        (symbol.upper(), level, datetime.datetime.now().isoformat()),
-    )
-    conn.commit()
-    conn.close()
+    conn = _connect()
+    try:
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            INSERT INTO core_concentration_alerts (symbol, level, last_alerted)
+            VALUES (?, ?, ?)
+            ON CONFLICT(symbol) DO UPDATE SET level = excluded.level, last_alerted = excluded.last_alerted
+        """,
+            (symbol.upper(), level, datetime.datetime.now().isoformat()),
+        )
+        conn.commit()
+    finally:
+        conn.close()
 
 
 def reset_core_alert_if_needed(symbol: str):
-    """Réinitialise l'alerte si l'actif est redescendu sous le seuil d'alerte (<30%)."""
-    init_core_alerts_db()
-    conn = sqlite3.connect(DB_PATH, timeout=30.0)
-    cursor = conn.cursor()
-    cursor.execute(
-        "DELETE FROM core_concentration_alerts WHERE symbol = ?",
-        (symbol.upper(),),
-    )
-    conn.commit()
-    conn.close()
+    """Réinitialise l'alerte uniquement si une alerte existait pour cet actif."""
+    conn = _connect()
+    try:
+        cursor = conn.cursor()
+        cursor.execute(
+            "SELECT 1 FROM core_concentration_alerts WHERE symbol = ?",
+            (symbol.upper(),),
+        )
+        if cursor.fetchone():
+            cursor.execute(
+                "DELETE FROM core_concentration_alerts WHERE symbol = ?",
+                (symbol.upper(),),
+            )
+            conn.commit()
+    finally:
+        conn.close()
 
 
 def monitor_core_concentration():
     """Vigie 35% Max Intra-CORE : Alerte si un actif dépasse 35% ou approche le cap (>30%) [v3.6.0]."""
     logging.info("⚖️ Vérification de la concentration intra-CORE (Cap 35% Max)...")
+    init_core_alerts_db()
     try:
         from exchange_connectors import get_all_exchange_crypto_balances
         balances = get_all_exchange_crypto_balances()
@@ -452,7 +464,8 @@ def monitor_positions():
 
             highest_seen = float(trade[13]) if (len(trade) > 13 and trade[13] is not None) else 0.0
             new_hwm = max(highest_seen, current_price)
-            update_highest_price_seen(rec_id, current_price)
+            if current_price > highest_seen:
+                update_highest_price_seen(rec_id, current_price)
 
             trade_date = None
             hours_open = None

@@ -1,9 +1,10 @@
+from concurrent.futures import ThreadPoolExecutor
 import pandas as pd
 import requests
 
 
 def calculate_rsi(series: pd.Series, period: int = 14) -> float:
-  """Calcule le RSI (Relative Strength Index) standard sur 14 périodes."""
+  """Calcule le RSI (Relative Strength Index) de Wilder standard sur 14 périodes."""
   if len(series) < period + 1:
     return 50.0
 
@@ -23,15 +24,16 @@ def calculate_rsi(series: pd.Series, period: int = 14) -> float:
   return round(float(rsi), 1)
 
 
-def fetch_okx_klines(symbol: str, timeframe: str = "1h", limit: int = 100):
-  """Récupère les bougies de prix en direct via l'API publique OKX."""
+def fetch_okx_klines(symbol: str, timeframe: str = "1h", limit: int = 100, session: requests.Session | None = None):
+  """Récupère les bougies de prix en direct via l'API publique OKX (limit=100 pour convergence Wilder)."""
   tf_map = {"15m": "15m", "1h": "1H", "4h": "4H", "1d": "1D"}
   bar = tf_map.get(timeframe, "1H")
   clean_sym = symbol.upper().replace("USDT", "").replace("EUR", "").strip()
 
   url = f"https://www.okx.com/api/v5/market/candles?instId={clean_sym}-USDT&bar={bar}&limit={limit}"
+  client = session or requests
   try:
-    res = requests.get(url, timeout=2.0)
+    res = client.get(url, timeout=2.0)
     if res.status_code == 200:
       data = res.json().get("data", [])
       if data:
@@ -43,27 +45,40 @@ def fetch_okx_klines(symbol: str, timeframe: str = "1h", limit: int = 100):
   return pd.Series(dtype=float)
 
 
-def get_multi_tf_rsi(symbol: str) -> dict:
+def get_multi_tf_rsi(symbol: str, session: requests.Session | None = None) -> dict:
   """Calcule le RSI d'un token sur les 4 unités de temps (15m, 1h, 4h, 1d)."""
   timeframes = ["15m", "1h", "4h", "1d"]
   rsi_results = {}
-  for tf in timeframes:
-    closes = fetch_okx_klines(symbol, timeframe=tf)
-    rsi_results[tf] = calculate_rsi(closes) if not closes.empty else 50.0
+  own_session = session is None
+  sess = requests.Session() if own_session else session
+  try:
+    for tf in timeframes:
+      closes = fetch_okx_klines(symbol, timeframe=tf, limit=100, session=sess)
+      rsi_results[tf] = calculate_rsi(closes) if not closes.empty else 50.0
+  finally:
+    if own_session:
+      sess.close()
   return rsi_results
 
 
 def build_rsi_heatmap_dataframe(symbols: list) -> pd.DataFrame:
-  """Génère la matrice Heatmap complète pour une liste de symboles."""
-  records = []
+  """Génère la matrice Heatmap complète en parallèle maîtrisé (pool HTTP réutilisé, 4 workers)."""
+  clean_syms = []
+  seen = set()
   for sym in symbols:
     clean_sym = sym.upper().replace("USDT", "").replace("EUR", "").strip()
-    if clean_sym in ["USDT", "USDC", "EUR", "USD"]:
+    if clean_sym in ["USDT", "USDC", "EUR", "USD"] or clean_sym in seen:
       continue
-    data = get_multi_tf_rsi(clean_sym)
-    data["Actif"] = clean_sym
+    seen.add(clean_sym)
+    clean_syms.append(clean_sym)
 
-    # Diagnostic rapide de survente / surachat
+  if not clean_syms:
+    return pd.DataFrame()
+
+  def _fetch_one(clean_sym: str) -> dict:
+    with requests.Session() as sess:
+      data = get_multi_tf_rsi(clean_sym, session=sess)
+    data["Actif"] = clean_sym
     rsi_15m, rsi_4h = data["15m"], data["4h"]
     if rsi_15m <= 30 and rsi_4h <= 40:
       signal = "🟢 SURVENDU (Opportunité Rebond)"
@@ -71,9 +86,11 @@ def build_rsi_heatmap_dataframe(symbols: list) -> pd.DataFrame:
       signal = "🔴 SURACHAT (Risque de Prise de Profit)"
     else:
       signal = "⚪ NEUTRE"
-
     data["Signal"] = signal
-    records.append(data)
+    return data
+
+  with ThreadPoolExecutor(max_workers=min(4, len(clean_syms))) as executor:
+    records = list(executor.map(_fetch_one, clean_syms))
 
   df = pd.DataFrame(records)
   if not df.empty:

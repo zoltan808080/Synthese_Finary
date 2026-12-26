@@ -185,7 +185,13 @@ def compute_holding_days(taken_at_val) -> int:
     return 0
 
 
-init_equity_db()
+@st.cache_resource
+def _ensure_equity_db_initialized():
+    init_equity_db()
+    return True
+
+
+_ensure_equity_db_initialized()
 
 
 def color_rsi(val):
@@ -201,20 +207,26 @@ def color_rsi(val):
     return ""
 
 
-@st.cache_data(ttl=600, show_spinner="Synchronisation Finary & Patrimoine en cours...")
+@st.cache_data(ttl=600, max_entries=4, show_spinner="Synchronisation Finary & Patrimoine en cours...")
 def get_cached_finary_wealth_state():
     session = init_finary_session()
-    invest_data = fetch_finary_portfolio_section(session, "investments")
     try:
-        holdings_data = get_holdings_accounts(session)
-    except Exception:
-        holdings_data = {}
+        invest_data = fetch_finary_portfolio_section(session, "investments")
+        try:
+            holdings_data = get_holdings_accounts(session)
+        except Exception:
+            holdings_data = {}
 
-    cash_info = extract_finary_cash_and_savings(invest_data, holdings_data)
-    re_data = extract_real_estate_and_loans(session, holdings_data)
-    livret_bal = cash_info.get("total_savings", 16921.10)
-    div_metrics = fetch_dividends_and_yield_metrics(session, livret_bal, re_data.get("monthly_rent_lmnp", 791.0))
-    sal_data = compute_current_month_salary_breakdown(div_metrics, re_data)
+        cash_info = extract_finary_cash_and_savings(invest_data, holdings_data)
+        re_data = extract_real_estate_and_loans(session, holdings_data)
+        livret_bal = cash_info.get("total_savings", 16921.10)
+        div_metrics = fetch_dividends_and_yield_metrics(session, livret_bal, re_data.get("monthly_rent_lmnp", 791.0))
+        sal_data = compute_current_month_salary_breakdown(div_metrics, re_data)
+    finally:
+        try:
+            session.close()
+        except Exception:
+            pass
 
     res_inv = invest_data.get("result", invest_data) if isinstance(invest_data, dict) else {}
     raw_lines = []
@@ -250,17 +262,17 @@ def get_cached_finary_wealth_state():
     }
 
 
-@st.cache_data(ttl=15, show_spinner=False)
+@st.cache_data(ttl=15, max_entries=4, show_spinner=False)
 def get_cached_open_speculative_equities():
     return get_open_speculative_equities()
 
 
-@st.cache_data(ttl=60, show_spinner=False)
+@st.cache_data(ttl=60, max_entries=4, show_spinner=False)
 def get_cached_all_classifications():
     return get_all_classifications()
 
 
-@st.cache_data(ttl=900, show_spinner=False)
+@st.cache_data(ttl=900, max_entries=4, show_spinner=False)
 def get_cached_dynamic_equity_candidates(top_spec=8, top_core=8):
     if DISCOVERY_AVAILABLE:
         try:
@@ -270,7 +282,7 @@ def get_cached_dynamic_equity_candidates(top_spec=8, top_core=8):
     return {"speculative": [], "core": []}
 
 
-@st.cache_data(ttl=120, show_spinner=False)
+@st.cache_data(ttl=120, max_entries=4, show_spinner=False)
 def get_cached_equity_reconciliation(finary_lines_json, yahoo_metrics_json):
     if RECON_AVAILABLE:
         try:
@@ -283,12 +295,12 @@ def get_cached_equity_reconciliation(finary_lines_json, yahoo_metrics_json):
     return []
 
 
-@st.cache_data(ttl=300, show_spinner=False)
+@st.cache_data(ttl=300, max_entries=4, show_spinner=False)
 def get_cached_macro_compass():
     return get_equity_macro_compass()
 
 
-@st.cache_data(ttl=180, show_spinner=False)
+@st.cache_data(ttl=180, max_entries=8, show_spinner=False)
 def get_cached_yahoo_metrics(tickers_tuple):
     return fetch_bulk_equity_metrics(list(tickers_tuple))
 

@@ -171,6 +171,10 @@ def init_finary_session():
                 return session
         except Exception:
             pass
+    try:
+        session.close()
+    except Exception:
+        pass
 
     # 2. Sinon authentification 2FA avec gestion de collision de fenêtre TOTP (30s)
     secret_2fa = os.getenv("FINARY_2FA_SECRET")
@@ -826,30 +830,30 @@ def fetch_benchmark_returns():
     except Exception as e:
         logging.warning(f"⚠️ Erreur benchmark BTC CoinGecko : {e}")
 
-    session_y = curl_requests.Session(impersonate="chrome110")
-    for name in ["CAC 40", "S&P 500", "MSCI World"]:
-        sym = benchmarks[name]["ticker"]
-        try:
-            url = f"https://query1.finance.yahoo.com/v8/finance/chart/{sym}?range=1mo&interval=1d"
-            res = session_y.get(url, headers=DEFAULT_HEADERS, timeout=5.0)
-            if res.status_code == 200:
-                chart = res.json().get("chart", {}).get("result", [])
-                if chart:
-                    closes = chart[0].get("indicators", {}).get("quote", [{}])[0].get("close", [])
-                    valid_closes = [c for c in closes if c is not None and c > 0]
-                    if len(valid_closes) >= 2:
-                        last = valid_closes[-1]
-                        prev_1d = valid_closes[-2]
-                        prev_7d = valid_closes[-6] if len(valid_closes) >= 6 else valid_closes[0]
-                        prev_30d = valid_closes[0]
+    with curl_requests.Session(impersonate="chrome110") as session_y:
+        for name in ["CAC 40", "S&P 500", "MSCI World"]:
+            sym = benchmarks[name]["ticker"]
+            try:
+                url = f"https://query1.finance.yahoo.com/v8/finance/chart/{sym}?range=1mo&interval=1d"
+                res = session_y.get(url, headers=DEFAULT_HEADERS, timeout=5.0)
+                if res.status_code == 200:
+                    chart = res.json().get("chart", {}).get("result", [])
+                    if chart:
+                        closes = chart[0].get("indicators", {}).get("quote", [{}])[0].get("close", [])
+                        valid_closes = [c for c in closes if c is not None and c > 0]
+                        if len(valid_closes) >= 2:
+                            last = valid_closes[-1]
+                            prev_1d = valid_closes[-2]
+                            prev_7d = valid_closes[-6] if len(valid_closes) >= 6 else valid_closes[0]
+                            prev_30d = valid_closes[0]
 
-                        benchmarks[name]["24h"] = round(((last - prev_1d) / prev_1d) * 100.0, 2)
-                        benchmarks[name]["7d"] = round(((last - prev_7d) / prev_7d) * 100.0, 2)
-                        benchmarks[name]["30d"] = round(((last - prev_30d) / prev_30d) * 100.0, 2)
-            else:
-                logging.warning(f"⚠️ Échec Yahoo Finance pour {name} (HTTP {res.status_code})")
-        except Exception as e:
-            logging.warning(f"⚠️ Erreur récupération indice {name} : {e}")
+                            benchmarks[name]["24h"] = round(((last - prev_1d) / prev_1d) * 100.0, 2)
+                            benchmarks[name]["7d"] = round(((last - prev_7d) / prev_7d) * 100.0, 2)
+                            benchmarks[name]["30d"] = round(((last - prev_30d) / prev_30d) * 100.0, 2)
+                else:
+                    logging.warning(f"⚠️ Échec Yahoo Finance pour {name} (HTTP {res.status_code})")
+            except Exception as e:
+                logging.warning(f"⚠️ Erreur récupération indice {name} : {e}")
 
     return benchmarks
 
@@ -1845,26 +1849,31 @@ def send_email_html(subject, html_content):
 
 def run_digest():
     session = init_finary_session()
-
-    invest_data = fetch_finary_portfolio_section(session, "investments")
-    crypto_data = fetch_finary_portfolio_section(session, "cryptos")
-
     try:
-        holdings_data = get_holdings_accounts(session)
-    except Exception as e:
-        logging.warning(f"⚠️ Erreur lors de get_holdings_accounts : {e}")
-        holdings_data = {}
+        invest_data = fetch_finary_portfolio_section(session, "investments")
+        crypto_data = fetch_finary_portfolio_section(session, "cryptos")
 
-    current_snap = build_current_snapshot(invest_data, crypto_data, holdings_data)
-    today = datetime.date.today()
-    today_str = today.isoformat()
+        try:
+            holdings_data = get_holdings_accounts(session)
+        except Exception as e:
+            logging.warning(f"⚠️ Erreur lors de get_holdings_accounts : {e}")
+            holdings_data = {}
 
-    # Extraction immobilière et passif (Jalon 4)
-    re_data = extract_real_estate_and_loans(session, holdings_data)
+        current_snap = build_current_snapshot(invest_data, crypto_data, holdings_data)
+        today = datetime.date.today()
+        today_str = today.isoformat()
 
-    # Flux de rente, dividendes et loyers LMNP (Jalon 3)
-    livret_balance = current_snap.get("cash_details", {}).get("total_savings", 16921.10)
-    div_metrics = fetch_dividends_and_yield_metrics(session, livret_balance, re_data.get("monthly_rent_lmnp", 791.0))
+        # Extraction immobilière et passif (Jalon 4)
+        re_data = extract_real_estate_and_loans(session, holdings_data)
+
+        # Flux de rente, dividendes et loyers LMNP (Jalon 3)
+        livret_balance = current_snap.get("cash_details", {}).get("total_savings", 16921.10)
+        div_metrics = fetch_dividends_and_yield_metrics(session, livret_balance, re_data.get("monthly_rent_lmnp", 791.0))
+    finally:
+        try:
+            session.close()
+        except Exception:
+            pass
 
     # Calcul de la rémunération salariale, du cash-flow global et de l'indépendance financière (Jalon 5)
     sal_data = compute_current_month_salary_breakdown(div_metrics, re_data)

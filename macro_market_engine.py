@@ -9,20 +9,22 @@ Regroupe :
 - Benchmark des Piliers CORE du Marché (Top 25-30 hors Memes/CEX/Stables) pour arbitrage et onboarding
 """
 
+import sys
 import time
 import functools
 import requests
 
 
-# Décorateur de cache hybride : compatible Streamlit et scripts CLI / Cron (sans avertissement ScriptRunContext)
+# Décorateur de cache hybride : compatible Streamlit et scripts CLI / Cron (sans charger streamlit en CLI)
 def safe_cache_300s(func):
-    try:
-        import streamlit as st
-        from streamlit.runtime.scriptrunner import get_script_run_ctx
-        if get_script_run_ctx(suppress_warning=True) is not None:
-            return st.cache_data(ttl=300, show_spinner=False)(func)
-    except Exception:
-        pass
+    if "streamlit" in sys.modules:
+        try:
+            import streamlit as st
+            from streamlit.runtime.scriptrunner import get_script_run_ctx
+            if get_script_run_ctx(suppress_warning=True) is not None:
+                return st.cache_data(ttl=300, max_entries=16, show_spinner=False)(func)
+        except Exception:
+            pass
 
     # Fallback cache mémoire TTL natif Python pour exécution CLI / Cron (ex: 19h)
     cache = {}

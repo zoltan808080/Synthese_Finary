@@ -5,7 +5,6 @@ import os
 import time
 
 from dotenv import load_dotenv
-from google import genai
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import (
     ApplicationBuilder,
@@ -16,8 +15,6 @@ from telegram.ext import (
     filters,
 )
 
-from crypto_monitor import get_live_price
-from daily_digest_engine import build_current_snapshot, init_finary_session
 from db_manager import (
     close_trade,
     get_open_positions,
@@ -28,33 +25,6 @@ from db_manager import (
 import exchange_connectors as ec
 import pnl_engine as pe
 import sl_audit_engine as sa
-
-
-
-# Support des moteurs optionnels v2.9 / v3.0
-try:
-  from rsi_engine import build_rsi_heatmap_dataframe
-
-  RSI_AVAILABLE = True
-except ImportError:
-  RSI_AVAILABLE = False
-
-try:
-  from crypto_speculative_advisor import (
-      check_circuit_breaker,
-      fetch_fear_and_greed_index,
-  )
-
-  ADVISOR_AVAILABLE = True
-except ImportError:
-  ADVISOR_AVAILABLE = False
-
-try:
-  from funding_oi_engine import build_funding_oi_dataframe
-
-  FUNDING_AVAILABLE = True
-except ImportError:
-  FUNDING_AVAILABLE = False
 
 
 load_dotenv()
@@ -120,18 +90,27 @@ async def status_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
   try:
     fng_str = "N/A"
     cb_str = "N/A"
-    if ADVISOR_AVAILABLE:
-      fng = fetch_fear_and_greed_index()
+    try:
+      from macro_market_engine import (
+          check_circuit_breaker,
+          fetch_fear_and_greed_index,
+      )
+      fng, (is_crash, crash_pct) = await asyncio.gather(
+          asyncio.to_thread(fetch_fear_and_greed_index),
+          asyncio.to_thread(check_circuit_breaker),
+      )
       fng_str = (
           f"{fng.get('value', 'N/A')}/100 ({fng.get('classification', '')})"
       )
-      is_crash, crash_pct = check_circuit_breaker()
       cb_str = f"{'🚨 DÉFENSIF (CRASH)' if is_crash else '🟢 NORMAL'} ({crash_pct:+.2f}%)"
+    except Exception:
+      pass
 
-    cash_info = await asyncio.to_thread(ec.get_total_verified_cash)
+    cash_info, open_trades = await asyncio.gather(
+        asyncio.to_thread(ec.get_total_verified_cash),
+        asyncio.to_thread(get_open_positions),
+    )
     total_cash = cash_info.get("total_cash", 0.0)
-
-    open_trades = get_open_positions()
 
     msg = (
         "⚡ *SYNTHÈSE EXÉCUTIVE EN TEMPS RÉEL (v3.0)*\n\n"
@@ -154,7 +133,9 @@ async def rsi_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text("⛔ Accès non autorisé.")
     return
 
-  if not RSI_AVAILABLE:
+  try:
+    from rsi_engine import build_rsi_heatmap_dataframe
+  except ImportError:
     await update.message.reply_text(
         "⚠️ Module RSI non disponible (`rsi_engine.py`)."
     )
@@ -162,7 +143,7 @@ async def rsi_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
   await update.message.reply_text("🔄 Calcul de la Heatmap RSI en cours...")
 
-  open_trades = get_open_positions()
+  open_trades = await asyncio.to_thread(get_open_positions)
   tracked_symbols = list(
       {t[1] for t in open_trades}
       | {"BTC", "ETH", "SOL", "NEAR", "ONDO", "PENDLE", "SUI", "AVAX"}
@@ -198,7 +179,9 @@ async def funding_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text("⛔ Accès non autorisé.")
     return
 
-  if not FUNDING_AVAILABLE:
+  try:
+    from funding_oi_engine import build_funding_oi_dataframe
+  except ImportError:
     await update.message.reply_text(
         "⚠️ Module Funding & OI non disponible (`funding_oi_engine.py`)."
     )
@@ -206,7 +189,7 @@ async def funding_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
   await update.message.reply_text("🔄 Récupération de la microstructure...")
 
-  open_trades = get_open_positions()
+  open_trades = await asyncio.to_thread(get_open_positions)
   tracked_symbols = list(
       {t[1] for t in open_trades}
       | {"BTC", "ETH", "SOL", "NEAR", "ONDO", "PENDLE", "SUI", "AVAX"}
@@ -271,6 +254,7 @@ async def positions_command(
 
     current_price = None
     try:
+      from crypto_monitor import get_live_price
       current_price = await asyncio.wait_for(
           asyncio.to_thread(get_live_price, symbol, exchange), timeout=2.0
       )
@@ -388,7 +372,7 @@ async def handle_callback_query(
 
   if data.startswith("trade_take_"):
     rec_id = int(data.replace("trade_take_", ""))
-    mark_trade_taken(rec_id)
+    await asyncio.to_thread(mark_trade_taken, rec_id)
     await query.message.reply_text(
         "✅ *Trade enregistré comme PRIS !* (Suivi 24/7 actif)",
         parse_mode="Markdown",
@@ -396,19 +380,19 @@ async def handle_callback_query(
 
   elif data.startswith("trade_ignore_"):
     rec_id = int(data.replace("trade_ignore_", ""))
-    mark_trade_ignored(rec_id)
+    await asyncio.to_thread(mark_trade_ignored, rec_id)
     await query.message.reply_text("❌ Opportunité ignorée.")
 
   elif data.startswith("trade_close_"):
     rec_id = int(data.replace("trade_close_", ""))
-    close_trade(rec_id)
+    await asyncio.to_thread(close_trade, rec_id)
     await query.message.reply_text(
         f"🔒 *Position ID {rec_id} clôturée en BDD.*", parse_mode="Markdown"
     )
 
   elif data.startswith("trade_be_"):
     rec_id = int(data.replace("trade_be_", ""))
-    set_trade_break_even(rec_id)
+    await asyncio.to_thread(set_trade_break_even, rec_id)
     await query.message.reply_text(
         f"🛡️ *Position ID {rec_id} passée en Break-Even !* (SL = Prix d'entrée)",
         parse_mode="Markdown",
@@ -416,7 +400,7 @@ async def handle_callback_query(
 
   elif data.startswith("ghost_clean_"):
     rec_id = int(data.replace("ghost_clean_", ""))
-    close_trade(rec_id)
+    await asyncio.to_thread(close_trade, rec_id)
     await query.message.reply_text(
         f"🧹 *Ligne fantôme ID {rec_id} purgée de la base de données.*",
         parse_mode="Markdown",
@@ -424,15 +408,22 @@ async def handle_callback_query(
 
 
 def fetch_finary_snapshot_sync():
-  session = init_finary_session()
+  from daily_digest_engine import build_current_snapshot, init_finary_session
   from finary_uapi.user_portfolio import (
       get_portfolio_cryptos,
       get_portfolio_investments,
   )
 
-  invest_data = get_portfolio_investments(session)
-  crypto_data = get_portfolio_cryptos(session)
-  return build_current_snapshot(invest_data, crypto_data)
+  session = init_finary_session()
+  try:
+    invest_data = get_portfolio_investments(session)
+    crypto_data = get_portfolio_cryptos(session)
+    return build_current_snapshot(invest_data, crypto_data)
+  finally:
+    try:
+      session.close()
+    except Exception:
+      pass
 
 
 async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
