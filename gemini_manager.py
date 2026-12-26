@@ -21,6 +21,7 @@ def load_gemini_config() -> dict:
     """Charge la configuration dynamique des modèles, timeouts et retries."""
     default_config = {
         "models_priority": [
+            "gemini-helium",
             "gemini-4-hydrogen",
             "gemini-3.8-flash",
             "gemini-3.6-flash",
@@ -83,7 +84,7 @@ def call_gemini_with_fallback(
     if model_override:
         models = [model_override] if isinstance(model_override, str) else list(model_override)
     else:
-        models = config.get("models_priority") or config.get("models", ["gemini-4-hydrogen", "gemini-3.8-flash"])
+        models = config.get("models_priority") or config.get("models", ["gemini-helium", "gemini-4-hydrogen", "gemini-3.8-flash"])
 
     timeout_val = custom_timeout or config.get("timeout_seconds", 45)
     max_retries = config.get("max_retries_per_model", 1)
@@ -127,9 +128,12 @@ def call_gemini_with_fallback(
                     )
                     return res.text if res else None
 
-                with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
+                executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+                try:
                     future = executor.submit(_execute_call)
                     response_text = future.result(timeout=timeout_val)
+                finally:
+                    executor.shutdown(wait=False, cancel_futures=True)
 
                 if response_text:
                     logging.info(f"✅ Réponse obtenue avec succès via [{model_name}]")

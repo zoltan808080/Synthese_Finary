@@ -10,6 +10,7 @@ import os
 import json
 import time
 import logging
+from pathlib import Path
 import requests
 from dotenv import load_dotenv
 from equity_db_manager import (
@@ -22,7 +23,7 @@ from equity_market_engine import fetch_bulk_equity_metrics
 load_dotenv()
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
 
-ALERT_STATE_FILE = "equity_alerts_state.json"
+ALERT_STATE_FILE = str(Path(__file__).resolve().parent / "equity_alerts_state.json")
 
 
 def send_telegram_alert(text):
@@ -52,8 +53,10 @@ def load_alert_state():
 
 
 def save_alert_state(state):
-    with open(ALERT_STATE_FILE, "w", encoding="utf-8") as f:
+    tmp_path = f"{ALERT_STATE_FILE}.tmp"
+    with open(tmp_path, "w", encoding="utf-8") as f:
         json.dump(state, f, indent=2)
+    os.replace(tmp_path, ALERT_STATE_FILE)
 
 
 def run_equity_monitor():
@@ -69,72 +72,74 @@ def run_equity_monitor():
     now = time.time()
 
     conn = get_connection()
-    c = conn.cursor()
-
     alerts_sent = 0
-    for row in positions:
-        t_id, sym, ytick, acc, isin, entry_p, qty, amt_eur, tp1, tp2, sl, step, auto_flag, cw8_e, hwm, taken_at = row
-        if not ytick or ytick not in metrics_map:
-            continue
+    try:
+        c = conn.cursor()
 
-        m = metrics_map[ytick]
-        live_p = m.get("price", 0.0)
-        rsi_1d = m.get("rsi_1d", 50.0)
-        if live_p <= 0:
-            continue
+        for row in positions:
+            t_id, sym, ytick, acc, isin, entry_p, qty, amt_eur, tp1, tp2, sl, step, auto_flag, cw8_e, hwm, taken_at = row
+            if not ytick or ytick not in metrics_map:
+                continue
 
-        current_hwm = max(float(hwm or 0.0), entry_p)
-        if live_p > current_hwm:
-            c.execute("UPDATE speculative_equities SET highest_price_seen = ? WHERE id = ?", (live_p, t_id))
+            m = metrics_map[ytick]
+            live_p = m.get("price", 0.0)
+            rsi_1d = m.get("rsi_1d", 50.0)
+            if live_p <= 0 or m.get("fx_error") or m.get("currency") != "EUR":
+                continue
 
-        pnl_pct = ((live_p - entry_p) / entry_p * 100.0) if entry_p > 0 else 0.0
+            current_hwm = max(float(hwm or 0.0), entry_p)
+            if live_p > current_hwm:
+                c.execute("UPDATE speculative_equities SET highest_price_seen = ? WHERE id = ?", (live_p, t_id))
 
-        def can_alert(key_type):
-            k = f"{t_id}_{key_type}"
-            last_ts = state.get(k, 0.0)
-            if (now - last_ts) > 86400:
-                state[k] = now
-                return True
-            return False
+            pnl_pct = ((live_p - entry_p) / entry_p * 100.0) if entry_p > 0 else 0.0
 
-        if tp1 > 0 and live_p >= tp1 and step == "ENTRY":
-            if can_alert("TP1"):
-                send_telegram_alert(
-                    f"🎯 *OBJECTIF TP1 ATTEINT (ACTIONS)*\n"
-                    f"• **{sym}** (`{ytick}`) sur _{acc}_\n"
-                    f"• Cours Live : **{live_p:.2f} €** (PRU : {entry_p:.2f} € | **{pnl_pct:+.2f}%**)\n"
-                    f"• Action recommandée : Écrêter 50% et passer le Stop-Loss au Break-Even ({entry_p:.2f} €)."
-                )
-                alerts_sent += 1
+            def can_alert(key_type):
+                k = f"{t_id}_{key_type}"
+                last_ts = state.get(k, 0.0)
+                if (now - last_ts) > 86400:
+                    state[k] = now
+                    return True
+                return False
 
-        if sl > 0 and live_p <= sl:
-            if can_alert("SL_HIT"):
-                send_telegram_alert(
-                    f"🚨 *STOP-LOSS FRANCHI (ACTIONS)*\n"
-                    f"• **{sym}** (`{ytick}`) sur _{acc}_\n"
-                    f"• Cours Live : **{live_p:.2f} €** ≤ SL ({sl:.2f} €) | PnL : **{pnl_pct:+.2f}%**\n"
-                    f"• Vérifiez l'opportunité d'éviction / Tax-Loss Harvesting sur CTO."
-                )
-                alerts_sent += 1
-        elif sl > 0 and live_p <= (sl * 1.03):
-            if can_alert("SL_NEAR"):
-                send_telegram_alert(
-                    f"⚠️ *STOP-LOSS FRÔLÉ (< 3%) — ACTIONS*\n"
-                    f"• **{sym}** (`{ytick}`) : **{live_p:.2f} €** (SL : {sl:.2f} € | PnL : {pnl_pct:+.2f}%)"
-                )
-                alerts_sent += 1
+            if tp1 > 0 and live_p >= tp1 and step == "ENTRY":
+                if can_alert("TP1"):
+                    send_telegram_alert(
+                        f"🎯 *OBJECTIF TP1 ATTEINT (ACTIONS)*\n"
+                        f"• **{sym}** (`{ytick}`) sur _{acc}_\n"
+                        f"• Cours Live : **{live_p:.2f} €** (PRU : {entry_p:.2f} € | **{pnl_pct:+.2f}%**)\n"
+                        f"• Action recommandée : Écrêter 50% et passer le Stop-Loss au Break-Even ({entry_p:.2f} €)."
+                    )
+                    alerts_sent += 1
 
-        if rsi_1d <= 28.0:
-            if can_alert("RSI_OVERSOLD"):
-                send_telegram_alert(
-                    f"🟢 *SIGNAL SURVENTE TECHNIQUE (RSI 1D = {rsi_1d:.1f})*\n"
-                    f"• **{sym}** (`{ytick}`) : **{live_p:.2f} €** (Dist. SMA200 : {m.get('dist_sma200_pct', 0.0):+.1f}%)\n"
-                    f"• Zone de rebond technique potentielle sur votre portefeuille."
-                )
-                alerts_sent += 1
+            if sl > 0 and live_p <= sl:
+                if can_alert("SL_HIT"):
+                    send_telegram_alert(
+                        f"🚨 *STOP-LOSS FRANCHI (ACTIONS)*\n"
+                        f"• **{sym}** (`{ytick}`) sur _{acc}_\n"
+                        f"• Cours Live : **{live_p:.2f} €** ≤ SL ({sl:.2f} €) | PnL : **{pnl_pct:+.2f}%**\n"
+                        f"• Vérifiez l'opportunité d'éviction / Tax-Loss Harvesting sur CTO."
+                    )
+                    alerts_sent += 1
+            elif sl > 0 and live_p <= (sl * 1.03):
+                if can_alert("SL_NEAR"):
+                    send_telegram_alert(
+                        f"⚠️ *STOP-LOSS FRÔLÉ (< 3%) — ACTIONS*\n"
+                        f"• **{sym}** (`{ytick}`) : **{live_p:.2f} €** (SL : {sl:.2f} € | PnL : {pnl_pct:+.2f}%)"
+                    )
+                    alerts_sent += 1
 
-    conn.commit()
-    conn.close()
+            if rsi_1d <= 28.0:
+                if can_alert("RSI_OVERSOLD"):
+                    send_telegram_alert(
+                        f"🟢 *SIGNAL SURVENTE TECHNIQUE (RSI 1D = {rsi_1d:.1f})*\n"
+                        f"• **{sym}** (`{ytick}`) : **{live_p:.2f} €** (Dist. SMA200 : {m.get('dist_sma200_pct', 0.0):+.1f}%)\n"
+                        f"• Zone de rebond technique potentielle sur votre portefeuille."
+                    )
+                    alerts_sent += 1
+
+        conn.commit()
+    finally:
+        conn.close()
     save_alert_state(state)
     logging.info(f"✅ Cycle equity_monitor terminé ({len(positions)} positions vérifiées, {alerts_sent} alerte(s) envoyée(s)).")
 

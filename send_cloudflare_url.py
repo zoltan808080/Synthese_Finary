@@ -2,12 +2,11 @@
 import os
 import re
 import subprocess
-import time
 import requests
 from dotenv import load_dotenv
 
-# Chargement du .env
-env_path = os.path.expanduser("~/Synthese_finary/.env")
+# Chargement du .env (résolution relative au script, indépendante du CWD)
+env_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")
 load_dotenv(env_path)
 
 BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")

@@ -105,7 +105,7 @@ def calculate_wilder_rsi(prices, period=14):
         avg_loss = (avg_loss * (period - 1) + losses[i]) / period
 
     if avg_loss == 0:
-        return 100.0
+        return 100.0 if avg_gain > 0 else 50.0
     rs = avg_gain / avg_loss
     return round(100.0 - (100.0 / (1.0 + rs)), 1)
 
@@ -120,7 +120,7 @@ def get_30d_history_and_rsi(symbol, exchange=""):
     def _fetch_okx():
         for inst_id, mult in [(f"{symbol_u}-EUR", 1.0), (f"{symbol_u}-USDT", usd_eur)]:
             try:
-                url = f"https://www.okx.com/api/v5/market/candles?instId={inst_id}&bar=1D&limit=35"
+                url = f"https://www.okx.com/api/v5/market/candles?instId={inst_id}&bar=1D&limit=100"
                 r = _HTTP_SESSION.get(url, timeout=4)
                 if r.status_code == 200:
                     candles = r.json().get("data", [])
@@ -151,7 +151,7 @@ def get_30d_history_and_rsi(symbol, exchange=""):
                                 current_price = float(candles[-1][4]) * mult
                                 price_30d = float(candles[-31][4]) * mult
                                 pnl_30d = ((current_price - price_30d) / price_30d) * 100.0
-                                closes = [float(c[4]) for c in candles[-35:]]
+                                closes = [float(c[4]) for c in candles[-100:]]
                                 rsi_1d = calculate_wilder_rsi(closes)
                                 return current_price, price_30d, pnl_30d, rsi_1d
                 except Exception:
@@ -169,7 +169,7 @@ def get_30d_history_and_rsi(symbol, exchange=""):
     cg_id = COINGECKO_MAP.get(symbol_l, symbol_l)
     try:
         url = f"https://api.coingecko.com/api/v3/coins/{cg_id}/market_chart?vs_currency=eur&days=30"
-        r = requests.get(url, headers=headers, timeout=5)
+        r = _HTTP_SESSION.get(url, timeout=5)
         if r.status_code == 200:
             prices = r.json().get("prices", [])
             if len(prices) >= 20:
@@ -185,13 +185,13 @@ def get_30d_history_and_rsi(symbol, exchange=""):
 
     # 4. Source Binance (Fallback public)
     try:
-        url = f"https://api.binance.com/api/v3/klines?symbol={symbol_u}USDT&interval=1d&limit=35"
-        r = requests.get(url, headers=headers, timeout=4)
+        url = f"https://api.binance.com/api/v3/klines?symbol={symbol_u}USDT&interval=1d&limit=100"
+        r = _HTTP_SESSION.get(url, timeout=4)
         if r.status_code == 200:
             candles = r.json()
             if len(candles) >= 30:
-                current_price = float(candles[-1][4])
-                price_30d = float(candles[-31][4])
+                current_price = float(candles[-1][4]) * usd_eur
+                price_30d = float(candles[-31][4]) * usd_eur
                 pnl_30d = ((current_price - price_30d) / price_30d) * 100.0
                 closes = [float(c[4]) for c in candles]
                 rsi_1d = calculate_wilder_rsi(closes)

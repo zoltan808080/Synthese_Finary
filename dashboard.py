@@ -17,14 +17,17 @@ _ENV_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")
 load_dotenv(_ENV_PATH, override=True)
 
 st.set_page_config(
-    page_title="Crypto Speculative Monitor & Analytics (v4.1)",
+    page_title="Crypto Speculative Monitor & Analytics (v4.3.1)",
     page_icon="🚀",
     layout="wide",
 )
 
 
 def check_password():
-    expected_password = os.getenv("STREAMLIT_PASSWORD", "MonMotDePasseSecret123").strip().strip('"').strip("'")
+    expected_password = os.getenv("STREAMLIT_PASSWORD", "").strip().strip('"').strip("'")
+    if not expected_password:
+        st.error("🔒 STREAMLIT_PASSWORD non configuré dans `.env`. Accès bloqué par sécurité.")
+        st.stop()
 
     def password_entered():
         if "password" in st.session_state:
@@ -367,7 +370,7 @@ def compute_ai_liquidities(balances, eur_usd_rate=1.12, fallback_cash_eur=0.0):
             if asset_u in ["EUR", "USD"]:
                 fiat_eur += amt if asset_u == "EUR" else (amt / rate)
             elif asset_u in ["USDT", "USDC", "DAI", "FDUSD"]:
-                stables_eur += amt / rate if asset_u in ["USDT", "USDC"] else amt
+                stables_eur += amt / rate
 
     total_liq = fiat_eur + stables_eur
     if total_liq == 0 and fallback_cash_eur > 0:
@@ -888,9 +891,7 @@ if active_view == "📊 Positions Actives (Live & BTC)":
             )
         elif asset in ["USDT", "USDC", "DAI", "FDUSD"]:
             val_stables_crypto += (
-                amt / eur_usd_rate
-                if asset in ["USDT", "USDC"] and eur_usd_rate
-                else amt
+                amt / eur_usd_rate if eur_usd_rate else amt
             )
         elif asset in ["BTC", "ETH"]:
             val_majors += asset_val
@@ -964,7 +965,7 @@ if active_view == "📊 Positions Actives (Live & BTC)":
                 </div>
                 <div style="font-size: 13px; color: #e0e0e0; margin-top: 4px;">
                     <b>Dynamique :</b> Le Bitcoin concentre le flux directeur mais aucun verrou binaire n'est actif (Pilier Macro : <b>3/5 ⭐</b>).<br>
-                    <b>Posture :</b> Trading Swing et arbitrages CORE <b>AUTORISÉS sous sélectivité Alpha</b> (privilégier les actifs avec Alpha vs BTC positif et RSI sain validant <b>&ge; 4/5 ⭐</b> de Confluence).
+                    <b>Posture :</b> Trading Swing et arbitrages CORE <b>AUTORISÉS sous sélectivité Alpha</b> (privilégier les actifs avec Alpha vs BTC positif et RSI sain validant <b>&ge; 4.2/5 ⭐</b> de Confluence).
                 </div>
             </div>
             """,
@@ -978,7 +979,7 @@ if active_view == "📊 Positions Actives (Live & BTC)":
                     ⚖️ BOUSSOLE MACRO : CANAL D'ÉQUILIBRE (BALANCED_ROTATION) — DOMINANCE À {btc_d:.1f}%
                 </div>
                 <div style="font-size: 12px; color: #ddd; margin-top: 3px;">
-                    Respiration saine du marché (Pilier Macro : <b>4/5 ⭐</b>). Conditions nominales pour les arbitrages intra-CORE et l'ouverture de setups Swing 1–30j (&ge; 4/5 ⭐).
+                    Respiration saine du marché (Pilier Macro : <b>4/5 ⭐</b>). Conditions nominales pour les arbitrages intra-CORE et l'ouverture de setups Swing 1–30j (&ge; 4.2/5 ⭐).
                 </div>
             </div>
             """,
@@ -2132,13 +2133,13 @@ elif active_view == "🔔 Centre d'Alertes":
             | {"BTC", "ETH", "SOL"}
         )
 
-        if st.button("🔄 Actualiser la Heatmap RSI"):
-            get_cached_rsi_matrix.clear()
-            st.rerun()
-
         @st.cache_data(ttl=120, show_spinner="Calcul des indicateurs RSI...")
         def get_cached_rsi_matrix(symbols):
             return build_rsi_heatmap_dataframe(symbols)
+
+        if st.button("🔄 Actualiser la Heatmap RSI"):
+            get_cached_rsi_matrix.clear()
+            st.rerun()
 
         df_rsi = get_cached_rsi_matrix(tracked_symbols)
 
@@ -2174,22 +2175,22 @@ elif active_view == "🔔 Centre d'Alertes":
     else:
         spec_pct = 10.0
 
-    if spec_pct > 15.0:
+    if spec_pct > 12.0:
         alerts_list.append({
             "level": "CRITICAL",
-            "title": f"Surconcentration Spéculative Critique ({spec_pct:.2f}%)",
+            "title": f"Plafond Spéculatif Strict Dépassé ({spec_pct:.2f}% > 12%)",
             "desc": (
-                "La poche spéculative dépasse 15% du portefeuille (Cible : 10%)."
-                " Risque de volatilité excessive."
+                "La poche spéculative dépasse le plafond strict de 12.0% (Doctrine v4.3.1, cible : 10%)."
+                " Gel de toute nouvelle ouverture jusqu'à écrêtage."
             ),
         })
-    elif spec_pct > 12.0:
+    elif spec_pct > 10.0:
         alerts_list.append({
             "level": "WARNING",
-            "title": f"Alerte Exposition Spéculative Élevée ({spec_pct:.2f}%)",
+            "title": f"Exposition Spéculative au-dessus de la Cible ({spec_pct:.2f}%)",
             "desc": (
-                "La part spéculative franchit le seuil de tolérance des 12%."
-                " Surveillez vos lignes."
+                "La part spéculative dépasse la cible nominale de 10.0% (plafond strict : 12.0%)."
+                " Surveillez vos prises de profit."
             ),
         })
     else:
@@ -2239,13 +2240,16 @@ elif active_view == "🔔 Centre d'Alertes":
                 })
 
             if current_price and current_price > 0:
+                disp_cp = current_price * curr_multiplier
+                disp_sl = sl * curr_multiplier
+                disp_tp1 = tp1 * curr_multiplier
                 if sl > 0 and current_price <= (sl * 1.05):
                     alerts_list.append({
                         "level": "CRITICAL",
                         "title": f"DANGER : Stop-Loss frôlé sur {sym} ({exch}) !",
                         "desc": (
-                            f"Prix actuel ({current_price:.4f} {curr_symbol}) proche du"
-                            f" Stop-Loss ({sl:.4f} {curr_symbol})."
+                            f"Prix actuel ({disp_cp:.4f} {curr_symbol}) proche du"
+                            f" Stop-Loss ({disp_sl:.4f} {curr_symbol})."
                         ),
                     })
                 elif _v_step in ("TP1_DONE", "TP2_DONE"):
@@ -2254,7 +2258,7 @@ elif active_view == "🔔 Centre d'Alertes":
                         "title": f"FREE RIDE ACTIF : {sym} ({exch}) 🛡️",
                         "desc": (
                             f"TP1 déjà validé. Solde en roue libre sous Stop-Loss"
-                            f" ({sl:.4f} {curr_symbol})."
+                            f" ({disp_sl:.4f} {curr_symbol})."
                         ),
                     })
                 elif tp1 > 0 and current_price >= tp1:
@@ -2262,8 +2266,8 @@ elif active_view == "🔔 Centre d'Alertes":
                         "level": "INFO",
                         "title": f"OBJECTIF ATTEINT : TP1 Validé sur {sym} ({exch}) 🎯",
                         "desc": (
-                            f"Prix actuel ({current_price:.4f} {curr_symbol}) a atteint"
-                            f" le TP1 ({tp1:.4f} {curr_symbol})."
+                            f"Prix actuel ({disp_cp:.4f} {curr_symbol}) a atteint"
+                            f" le TP1 ({disp_tp1:.4f} {curr_symbol})."
                         ),
                     })
                 elif tp1 > 0 and current_price >= (tp1 * 0.95):
@@ -2271,8 +2275,8 @@ elif active_view == "🔔 Centre d'Alertes":
                         "level": "WARNING",
                         "title": f"APPROCHE CIBLE : {sym} ({exch}) proche du TP1 🚀",
                         "desc": (
-                            f"Prix actuel ({current_price:.4f} {curr_symbol}) est proche"
-                            f" du TP1 ({tp1:.4f} {curr_symbol})."
+                            f"Prix actuel ({disp_cp:.4f} {curr_symbol}) est proche"
+                            f" du TP1 ({disp_tp1:.4f} {curr_symbol})."
                         ),
                     })
     else:

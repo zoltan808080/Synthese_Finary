@@ -18,7 +18,11 @@ DB_PATH = os.getenv("EQUITY_DB_PATH", "equity_wealth.db")
 
 
 def get_connection():
-    return sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=30.0)
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA busy_timeout=15000")
+    conn.execute("PRAGMA synchronous=NORMAL")
+    return conn
 
 
 def init_equity_db():

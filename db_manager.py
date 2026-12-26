@@ -8,9 +8,18 @@ import sqlite3
 DB_PATH = os.path.expanduser("~/Synthese_finary/crypto_trading.db")
 
 
+def _connect():
+    """Connexion SQLite sécurisée en mode WAL avec busy_timeout pour éviter les verrous multi-processus."""
+    conn = sqlite3.connect(DB_PATH, timeout=30.0)
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA busy_timeout=30000")
+    conn.execute("PRAGMA synchronous=NORMAL")
+    return conn
+
+
 def init_core_metadata_table():
     """Initialise spécifiquement la table des métadonnées et thèses CORE (v3.6.0+)."""
-    conn = sqlite3.connect(DB_PATH)
+    conn = _connect()
     cursor = conn.cursor()
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS core_assets_metadata (
@@ -27,7 +36,7 @@ def init_core_metadata_table():
 
 def init_zombie_tracking_db():
     """Initialise la table de suivi des actifs zombies et attrition d'Alpha (v3.8.0)."""
-    conn = sqlite3.connect(DB_PATH)
+    conn = _connect()
     cursor = conn.cursor()
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS zombie_assets_tracking (
@@ -49,7 +58,7 @@ def init_zombie_tracking_db():
 
 def init_db():
     """Initialise l'ensemble des tables SQLite et applique les migrations douces."""
-    conn = sqlite3.connect(DB_PATH)
+    conn = _connect()
     cursor = conn.cursor()
 
     # 1. Table des positions spéculatives (Moonbag)
@@ -188,7 +197,7 @@ def update_zombie_record(
 ):
     """Enregistre ou met à jour la détection d'un actif zombie (v3.8.0)."""
     init_zombie_tracking_db()
-    conn = sqlite3.connect(DB_PATH)
+    conn = _connect()
     cursor = conn.cursor()
     now_iso = datetime.now().isoformat()
     cursor.execute(
@@ -226,7 +235,7 @@ def update_zombie_record(
 def get_active_zombies():
     """Récupère l'inventaire des actifs zombies actuellement identifiés, triés par sous-performance."""
     init_zombie_tracking_db()
-    conn = sqlite3.connect(DB_PATH)
+    conn = _connect()
     cursor = conn.cursor()
     cursor.execute("""
         SELECT symbol, exchange, alpha_30d, token_pnl_30d, btc_pnl_30d, current_val_eur, rsi_1d, severity, detected_at, last_alerted 
@@ -241,7 +250,7 @@ def get_active_zombies():
 def clear_zombie_record(symbol: str):
     """Supprime un actif de la liste zombie s'il a recouvré un Alpha normal (> -15%)."""
     init_zombie_tracking_db()
-    conn = sqlite3.connect(DB_PATH)
+    conn = _connect()
     cursor = conn.cursor()
     cursor.execute(
         "DELETE FROM zombie_assets_tracking WHERE symbol = ?",
@@ -258,7 +267,7 @@ def clear_zombie_record(symbol: str):
 def get_all_core_metadata() -> dict:
     """Récupère l'ensemble des statuts qualitatifs et thèses des actifs CORE sous forme de dictionnaire."""
     init_core_metadata_table()
-    conn = sqlite3.connect(DB_PATH)
+    conn = _connect()
     cursor = conn.cursor()
     cursor.execute(
         "SELECT symbol, thesis_status, target_weight_pct, notes FROM core_assets_metadata"
@@ -280,7 +289,7 @@ def update_core_asset_metadata(
 ):
     """Met à jour ou insère la qualification d'un actif CORE (v3.6.0)."""
     init_core_metadata_table()
-    conn = sqlite3.connect(DB_PATH)
+    conn = _connect()
     cursor = conn.cursor()
     cursor.execute(
         """
@@ -304,7 +313,7 @@ def update_core_asset_metadata(
 
 def toggle_auto_tp_sl(trade_id, status):
     """Active (1) ou désactive (0) la gestion automatique TP/SL par l'IA pour une position."""
-    conn = sqlite3.connect(DB_PATH)
+    conn = _connect()
     cursor = conn.cursor()
     cursor.execute(
         "UPDATE speculative_trades SET auto_tp_sl = ? WHERE id = ?",
@@ -316,7 +325,7 @@ def toggle_auto_tp_sl(trade_id, status):
 
 def get_auto_tp_sl_status():
     """Retourne un dictionnaire {trade_id: auto_tp_sl_bool} pour toutes les positions ouvertes."""
-    conn = sqlite3.connect(DB_PATH)
+    conn = _connect()
     cursor = conn.cursor()
     cursor.execute(
         "SELECT id, auto_tp_sl FROM speculative_trades WHERE status = 'OPEN'"
@@ -338,7 +347,7 @@ def add_recommendation(
     btc_price_entry=0.0,
 ):
     """Enregistre une recommandation avec paliers TP1, TP2, prix repère du BTC et sommet initial."""
-    conn = sqlite3.connect(DB_PATH)
+    conn = _connect()
     cursor = conn.cursor()
     cursor.execute(
         """
@@ -370,7 +379,7 @@ def add_recommendation(
 
 def mark_trade_taken(rec_id, real_entry_price=None, btc_entry_price=None):
     """Active une recommandation en position ouverte (enregistre le prix du BTC et initialise le High-Water Mark)."""
-    conn = sqlite3.connect(DB_PATH)
+    conn = _connect()
     cursor = conn.cursor()
 
     cursor.execute(
@@ -401,7 +410,7 @@ def update_highest_price_seen(rec_id, current_price):
     """Met à jour le sommet historique (High-Water Mark) si le prix actuel dépasse la valeur enregistrée."""
     if not current_price or current_price <= 0:
         return
-    conn = sqlite3.connect(DB_PATH)
+    conn = _connect()
     cursor = conn.cursor()
     cursor.execute(
         """
@@ -417,7 +426,7 @@ def update_highest_price_seen(rec_id, current_price):
 
 def mark_trade_ignored(rec_id):
     """Marque une opportunité comme ignorée."""
-    conn = sqlite3.connect(DB_PATH)
+    conn = _connect()
     cursor = conn.cursor()
     cursor.execute(
         "UPDATE speculative_trades SET status = 'IGNORED' WHERE id = ?", (rec_id,)
@@ -444,7 +453,7 @@ def archive_closed_trade(
     pnl_pct = (((exit_p - entry_p) / entry_p) * 100.0) if entry_p > 0 else 0.0
     pnl_eur = amt_e * (pnl_pct / 100.0)
 
-    conn = sqlite3.connect(DB_PATH)
+    conn = _connect()
     cursor = conn.cursor()
     cursor.execute(
         """
@@ -470,48 +479,64 @@ def archive_closed_trade(
 
 
 def close_trade(rec_id, exit_price=None, close_reason="MANUAL"):
-    """Marque un trade comme clôturé et l'archive automatiquement dans le journal de trading."""
-    conn = sqlite3.connect(DB_PATH)
-    cursor = conn.cursor()
+    """Marque un trade comme clôturé et l'archive atomiquement dans le journal de trading."""
+    conn = _connect()
+    try:
+        cursor = conn.cursor()
 
-    cursor.execute(
-        """
-        SELECT symbol, exchange, price_entry, amount_eur, taken_at 
-        FROM speculative_trades WHERE id = ?
-    """,
-        (rec_id,),
-    )
-    row = cursor.fetchone()
-
-    if row:
-        sym, exch, entry_p, amt_e, taken_at = row
-        final_exit_p = exit_price if exit_price is not None else (entry_p or 0.0)
-        archive_closed_trade(
-            trade_id=rec_id,
-            symbol=sym,
-            exchange=exch,
-            entry_price=entry_p,
-            exit_price=final_exit_p,
-            amount_eur=amt_e,
-            opened_at=taken_at,
-            close_reason=close_reason,
+        cursor.execute(
+            """
+            SELECT symbol, exchange, price_entry, amount_eur, taken_at 
+            FROM speculative_trades WHERE id = ?
+        """,
+            (rec_id,),
         )
+        row = cursor.fetchone()
 
-    cursor.execute(
-        """
-        UPDATE speculative_trades
-        SET status = 'CLOSED', step = 'CLOSED', closed_at = ?
-        WHERE id = ?
-    """,
-        (datetime.now(), rec_id),
-    )
-    conn.commit()
-    conn.close()
+        if row:
+            sym, exch, entry_p, amt_e, taken_at = row
+            entry_f = float(entry_p or 0.0)
+            final_exit_p = float(exit_price) if exit_price is not None else entry_f
+            amt_f = float(amt_e or 0.0)
+            pnl_pct = (((final_exit_p - entry_f) / entry_f) * 100.0) if entry_f > 0 else 0.0
+            pnl_eur = amt_f * (pnl_pct / 100.0)
+
+            cursor.execute(
+                """
+                INSERT INTO closed_trades 
+                (trade_id, symbol, exchange, entry_price, exit_price, amount_eur, pnl_eur, pnl_pct, opened_at, close_reason)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+                (
+                    rec_id,
+                    sym,
+                    exch,
+                    entry_f,
+                    final_exit_p,
+                    amt_f,
+                    pnl_eur,
+                    pnl_pct,
+                    taken_at,
+                    close_reason,
+                ),
+            )
+
+        cursor.execute(
+            """
+            UPDATE speculative_trades
+            SET status = 'CLOSED', step = 'CLOSED', closed_at = ?
+            WHERE id = ?
+        """,
+            (datetime.now(), rec_id),
+        )
+        conn.commit()
+    finally:
+        conn.close()
 
 
 def get_closed_trades_history():
     """Récupère l'ensemble des trades clôturés pour les calculs de Win Rate et PnL cumulé."""
-    conn = sqlite3.connect(DB_PATH)
+    conn = _connect()
     cursor = conn.cursor()
     cursor.execute("""
         SELECT id, symbol, exchange, entry_price, exit_price, amount_eur, pnl_eur, pnl_pct, opened_at, closed_at, close_reason
@@ -525,7 +550,7 @@ def get_closed_trades_history():
 
 def update_alert_status(rec_id, new_alert_status):
     """Met à jour le statut d'alerte pour éviter les doublons de notification."""
-    conn = sqlite3.connect(DB_PATH)
+    conn = _connect()
     cursor = conn.cursor()
     cursor.execute(
         """
@@ -541,7 +566,7 @@ def update_alert_status(rec_id, new_alert_status):
 
 def update_trade_step(rec_id, new_step):
     """Met à jour l'étape du trade ('ENTRY', 'TP1_DONE', 'TP2_DONE', 'CLOSED')."""
-    conn = sqlite3.connect(DB_PATH)
+    conn = _connect()
     cursor = conn.cursor()
     cursor.execute(
         """
@@ -563,7 +588,7 @@ def update_trade_amount(rec_id, new_amount_eur):
     if new_amount_eur is not None and float(new_amount_eur) < DUST_THRESHOLD_EUR:
         close_trade(rec_id, close_reason="DUST_CLEANUP")
         return
-    conn = sqlite3.connect(DB_PATH)
+    conn = _connect()
     cursor = conn.cursor()
     cursor.execute(
         """
@@ -579,7 +604,7 @@ def update_trade_amount(rec_id, new_amount_eur):
 
 def update_trade_levels(rec_id, tp1_price=None, tp2_price=None, sl_price=None):
     """Met à jour dynamiquement les paliers TP1, TP2 et SL d'une position."""
-    conn = sqlite3.connect(DB_PATH)
+    conn = _connect()
     cursor = conn.cursor()
     fields = []
     params = []
@@ -604,7 +629,7 @@ def update_trade_levels(rec_id, tp1_price=None, tp2_price=None, sl_price=None):
 
 def set_trade_break_even(rec_id):
     """Passe le Stop-Loss d'une position exactement sur son prix d'entrée."""
-    conn = sqlite3.connect(DB_PATH)
+    conn = _connect()
     cursor = conn.cursor()
     cursor.execute(
         """
@@ -620,7 +645,7 @@ def set_trade_break_even(rec_id):
 
 def merge_duplicate_trades(primary_id, secondary_id):
     """Consolide deux positions ouvertes du même symbole/exchange en une seule avec PRU, prix BTC et High-Water Mark pondérés."""
-    conn = sqlite3.connect(DB_PATH)
+    conn = _connect()
     cursor = conn.cursor()
 
     cursor.execute(
@@ -647,6 +672,11 @@ def merge_duplicate_trades(primary_id, secondary_id):
 
     sym1, exch1, entry1, amt1, tp1, tp2, sl1, btc_entry1, hwm1 = p1
     sym2, exch2, entry2, amt2, btc_entry2, hwm2 = p2
+
+    entry1 = float(entry1 or 0.0)
+    entry2 = float(entry2 or 0.0)
+    amt1 = float(amt1 or 0.0)
+    amt2 = float(amt2 or 0.0)
 
     qty1 = (amt1 / entry1) if entry1 > 0 else 0.0
     qty2 = (amt2 / entry2) if entry2 > 0 else 0.0
@@ -706,7 +736,7 @@ def mark_manual_trade_core(
     symbol, exchange, cost_eur, price_eur, reason="CORE"
 ):
     """Enregistre un trade manuel comme 'CORE' pour ne plus l'afficher en alerte spéculative."""
-    conn = sqlite3.connect(DB_PATH)
+    conn = _connect()
     cursor = conn.cursor()
     cursor.execute(
         """
@@ -727,7 +757,7 @@ def mark_manual_trade_core(
 
 def is_manual_trade_ignored(symbol, exchange, cost_eur=None):
     """Vérifie si un trade manuel a été classé en CORE pour ce symbole et cet exchange."""
-    conn = sqlite3.connect(DB_PATH)
+    conn = _connect()
     cursor = conn.cursor()
     sym_clean = str(symbol).upper().strip()
     exch_clean = str(exchange).upper().strip()
@@ -746,7 +776,7 @@ def is_manual_trade_ignored(symbol, exchange, cost_eur=None):
 
 def get_open_positions():
     """Récupère toutes les positions ouvertes (14 colonnes, btc_price_entry en index 12, highest_price_seen en index 13)."""
-    conn = sqlite3.connect(DB_PATH)
+    conn = _connect()
     cursor = conn.cursor()
     cursor.execute("""
         SELECT id, symbol, exchange, price_entry, amount_eur, tp1_price, tp2_price, sl_price, sl_type, step, taken_at, alert_status, btc_price_entry, highest_price_seen

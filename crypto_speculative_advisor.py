@@ -358,7 +358,7 @@ def calculate_unified_crypto_categories(eur_usd_rate=1.12):
             if asset_u in ["EUR", "USD"]:
                 val_real_fiat += amt if asset_u == "EUR" else (amt / eur_usd_rate)
             elif asset_u in ["USDT", "USDC", "DAI", "FDUSD"]:
-                val_v = (amt / eur_usd_rate) if asset_u in ["USDT", "USDC"] else amt
+                val_v = amt / eur_usd_rate
                 val_stables_crypto += val_v
                 holdings_by_asset[asset_u] = holdings_by_asset.get(asset_u, 0.0) + val_v
             elif asset_u in ["BTC", "ETH"]:
@@ -570,9 +570,20 @@ def generate_crypto_speculative_report():
 
     system_instruction = get_system_prompt("advisor_speculative")
 
+    # Calcul SSOT v4.3.1 du Budget Réellement Déployable
+    fng_val = fng.get("value", 50) if isinstance(fng, dict) else 50
+    target_cash_pct = 9.0 if fng_val < 25 else (13.0 if fng_val < 60 else 19.0)
+    reserve_cash_dyn_eur = total_crypto * (target_cash_pct / 100.0)
+    marge_avant_cible_10 = max(0.0, target_budget - cats["speculative"])
+    deployable_budget_eur = max(
+        0.0, min(marge_avant_cible_10, cats["stables_cash"] - reserve_cash_dyn_eur)
+    )
+
     user_context = f"""DONNÉES CHIFFRÉES TEMPS RÉEL DU PORTEFEUILLE (EXCHANGES + EXODUS) :
 - Valeur totale du portefeuille : {total_crypto:,.2f} €
 - Enveloppe spéculative cible ({SPECULATIVE_PCT*100:.0f}%) : {target_budget:,.2f} €
+- Réserve Cash Dynamique (F&G={fng_val} ➔ cible {target_cash_pct:.0f}%) : {reserve_cash_dyn_eur:,.2f} €
+- BUDGET RÉELLEMENT DÉPLOYABLE IMMÉDIATEMENT (v4.3.1) : {deployable_budget_eur:,.2f} € (min(marge avant 10%={marge_avant_cible_10:,.2f} €, excédent cash={cats['stables_cash'] - reserve_cash_dyn_eur:,.2f} €))
 
 VENTILATION EXACTE DU CAPITAL (SSOT DASHBOARD) :
 • Majeures (BTC & ETH) : {cats['btc_eth']:,.2f} € ({cats['btc_eth_pct']:.1f}%) [Cible : 55%]
@@ -636,7 +647,14 @@ Utilise impérativement les niveaux `trade_plan` (`entry_limit_eur`, `tp1_eur`, 
 
     if report_text:
         inline_keyboard = []
-        for r in recs:
+        hard_blocked = is_crash or cats["speculative_pct"] >= 12.0 or deployable_budget_eur <= 0.0
+        if hard_blocked and recs:
+            logging.warning(
+                f"🛡️ Verrou Doctrinal v4.3.1 actif (crash={is_crash}, spec={cats['speculative_pct']:.2f}%, "
+                f"budget_déployable={deployable_budget_eur:.2f}€) : {len(recs)} recommandation(s) non persistée(s)."
+            )
+            recs = []
+        for r in recs[:2]:
             sym_rec = r.get("symbol", "UNKNOWN").upper().strip()
             exch_rec = r.get("exchange", "OKX")
             price = float(r.get("price", 0.0))

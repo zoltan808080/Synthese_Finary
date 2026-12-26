@@ -28,10 +28,18 @@ def audit_positions_protection(open_positions, open_orders):
 
     pair_clean = pair.replace("-", "").replace("/", "").upper()
 
-    # Détection de correspondance de paire (ex: NEAR-USDC / NEARUSDC)
+    def _base_asset(p_norm: str) -> str:
+      for q in ("USDT", "USDC", "EUR", "USD", "BTC", "ETH"):
+        if p_norm.endswith(q) and len(p_norm) > len(q):
+          return p_norm[:-len(q)]
+      return p_norm
+
+    pair_base = _base_asset(pair_clean)
+
+    # Correspondance exacte sur la paire normalisée ou sur l'actif de base (évite ETH dans STETHUSDT)
     is_covered = any(
-        prot.replace("-", "").replace("/", "").upper() in pair_clean
-        or pair_clean in prot.replace("-", "").replace("/", "").upper()
+        (prot_clean := prot.replace("-", "").replace("/", "").upper()) == pair_clean
+        or _base_asset(prot_clean) == pair_base
         for prot in protected_symbols
     )
 

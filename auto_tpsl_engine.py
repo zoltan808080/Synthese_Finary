@@ -199,6 +199,12 @@ def apply_sl_guardrails(pos_meta, new_sl):
             sl_safe = cur_sl if (0 < cur_sl < max_intraday_sl) else max_intraday_sl
             notes.append("garde-fou anti-faux-SL intraday")
 
+    # 4b. Priorité absolue à la sanctuarisation Break-Even sur Free Ride
+    if step in ("TP1_DONE", "TP2_DONE") and entry > 0 and sl_safe < entry:
+        sl_safe = entry
+        if "plancher Break-Even Free Ride" not in notes:
+            notes.append("plancher Break-Even Free Ride")
+
     return round(sl_safe, 6), notes
 
 

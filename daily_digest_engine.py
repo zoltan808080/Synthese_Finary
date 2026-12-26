@@ -1,13 +1,3 @@
-
-def _budget_to_thinking_level(budget: int) -> str | None:
-    if budget < 0:
-        return None
-    if budget <= 1024:
-        return "LOW"
-    if budget <= 4096:
-        return "MEDIUM"
-    return "HIGH"
-
 #!/usr/bin/env python3
 """
 Moteur de Digest Quotidien, Hebdomadaire et Mensuel du Patrimoine (v1.9.0).
@@ -51,6 +41,16 @@ logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s - %(levelname)s - %(message)s"
 )
+
+
+def _budget_to_thinking_level(budget: int) -> str | None:
+    if budget < 0:
+        return None
+    if budget <= 1024:
+        return "LOW"
+    if budget <= 4096:
+        return "MEDIUM"
+    return "HIGH"
 
 load_dotenv()
 HISTORY_FILE = "portfolio_history.json"
@@ -1759,12 +1759,13 @@ RÈGLES STRICTES DE FORMATAGE & FIABILITÉ :
     active_client = client
 
     try:
-        with open("/home/gregoire_senant/Synthese_finary/config/gemini_config.json", "r", encoding="utf-8") as _cf:
+        _cfg_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config", "gemini_config.json")
+        with open(_cfg_path, "r", encoding="utf-8") as _cf:
             _gcfg = json.load(_cf)
-        modeles = _gcfg.get("models_priority", ["gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"])
+        modeles = _gcfg.get("models_priority", ["gemini-helium", "gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"])
         _t_budget = int(_gcfg.get("hydrogen_thinking_budget", 1024))
     except Exception:
-        modeles = ["gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"]
+        modeles = ["gemini-helium", "gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"]
         _t_budget = 1024
 
     for modele in modeles:
@@ -1833,11 +1834,10 @@ def send_email_html(subject, html_content):
     msg.attach(MIMEText(html_content, 'html', 'utf-8'))
 
     try:
-        server = smtplib.SMTP(smtp_server, smtp_port)
-        server.starttls()
-        server.login(smtp_email, smtp_password)
-        server.send_message(msg)
-        server.quit()
+        with smtplib.SMTP(smtp_server, smtp_port, timeout=15) as server:
+            server.starttls()
+            server.login(smtp_email, smtp_password)
+            server.send_message(msg)
         logging.info(f"📧 E-mail '{subject}' envoyé avec succès !")
     except Exception as e:
         logging.error(f"❌ Échec envoi e-mail '{subject}' : {e}")
@@ -1920,8 +1920,10 @@ def run_digest():
                 send_email_html(f"📈 Synthèse Mensuelle — {today.strftime('%B %Y')}", monthly_html)
 
     history[today_str] = current_snap
-    with open(HISTORY_FILE, "w", encoding="utf-8") as f:
+    tmp_hist = f"{HISTORY_FILE}.tmp"
+    with open(tmp_hist, "w", encoding="utf-8") as f:
         json.dump(history, f, indent=2)
+    os.replace(tmp_hist, HISTORY_FILE)
 
 
 if __name__ == "__main__":

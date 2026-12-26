@@ -29,7 +29,10 @@ st.set_page_config(
 
 
 def _early_check_password():
-    expected_password = os.getenv("STREAMLIT_PASSWORD", "MonMotDePasseSecret123").strip().strip('"').strip("'")
+    expected_password = os.getenv("STREAMLIT_PASSWORD", "").strip().strip('"').strip("'")
+    if not expected_password:
+        st.error("🔒 STREAMLIT_PASSWORD non configuré dans `.env`. Accès bloqué par sécurité.")
+        st.stop()
 
     def password_entered():
         if "eq_password" in st.session_state:
@@ -1103,45 +1106,47 @@ elif _eq_selected == _EQ_NAV_LABELS[3]:
                     key=f"sync_vol_eq_{d_id}",
                 ):
                     conn = get_connection()
-                    c = conn.cursor()
-                    c.execute("SELECT quantity, price_entry, amount_eur, step FROM speculative_equities WHERE id = ?", (d_id,))
-                    prev_row = c.fetchone()
-                    new_step = prev_row[3] if prev_row else "ENTRY"
+                    try:
+                        c = conn.cursor()
+                        c.execute("SELECT quantity, price_entry, amount_eur, step FROM speculative_equities WHERE id = ?", (d_id,))
+                        prev_row = c.fetchone()
+                        new_step = prev_row[3] if prev_row else "ENTRY"
 
-                    if prev_row and disc["adjusted_qty"] < (prev_row[0] * 0.95):
-                        new_step = "TP1_DONE"
-                        sold_q = prev_row[0] - disc["adjusted_qty"]
-                        sold_inv = round(sold_q * prev_row[1], 2)
-                        f_val = float(disc.get("finary_val") or disc.get("current_val") or disc.get("adjusted_amount_eur") or 0.0)
-                        curr_p_est = (f_val / disc["adjusted_qty"]) if (disc["adjusted_qty"] > 0 and f_val > 0) else prev_row[1]
-                        realized_pnl = round((sold_q * curr_p_est) - sold_inv, 2)
-                        realized_pct = round(((curr_p_est - prev_row[1]) / prev_row[1] * 100.0), 2) if prev_row[1] > 0 else 0.0
-                        c.execute("PRAGMA table_info(closed_equity_trades)")
-                        t_cols = [r[1] for r in c.fetchall()]
-                        c_map = {
-                            "symbol": f"{d_sym} (Allègement)", "account": d_acc,
-                            "entry_price": prev_row[1], "price_entry": prev_row[1],
-                            "exit_price": round(curr_p_est, 4), "price_exit": round(curr_p_est, 4),
-                            "amount_eur": sold_inv, "invested_eur": sold_inv,
-                            "pnl_eur": realized_pnl, "pnl_pct": realized_pct,
-                            "reason": "PARTIAL_TP1_FREE_RIDE", "close_reason": "PARTIAL_TP1_FREE_RIDE",
-                        }
-                        i_cols = [col for col in t_cols if col in c_map]
-                        i_vals = [c_map[col] for col in i_cols]
-                        c.execute(f"INSERT INTO closed_equity_trades ({', '.join(i_cols)}) VALUES ({', '.join(['?']*len(i_vals))})", i_vals)
+                        if prev_row and disc["adjusted_qty"] < (prev_row[0] * 0.95):
+                            new_step = "TP1_DONE"
+                            sold_q = prev_row[0] - disc["adjusted_qty"]
+                            sold_inv = round(sold_q * prev_row[1], 2)
+                            f_val = float(disc.get("finary_val") or disc.get("current_val") or disc.get("adjusted_amount_eur") or 0.0)
+                            curr_p_est = (f_val / disc["adjusted_qty"]) if (disc["adjusted_qty"] > 0 and f_val > 0) else prev_row[1]
+                            realized_pnl = round((sold_q * curr_p_est) - sold_inv, 2)
+                            realized_pct = round(((curr_p_est - prev_row[1]) / prev_row[1] * 100.0), 2) if prev_row[1] > 0 else 0.0
+                            c.execute("PRAGMA table_info(closed_equity_trades)")
+                            t_cols = [r[1] for r in c.fetchall()]
+                            c_map = {
+                                "symbol": f"{d_sym} (Allègement)", "account": d_acc,
+                                "entry_price": prev_row[1], "price_entry": prev_row[1],
+                                "exit_price": round(curr_p_est, 4), "price_exit": round(curr_p_est, 4),
+                                "amount_eur": sold_inv, "invested_eur": sold_inv,
+                                "pnl_eur": realized_pnl, "pnl_pct": realized_pct,
+                                "reason": "PARTIAL_TP1_FREE_RIDE", "close_reason": "PARTIAL_TP1_FREE_RIDE",
+                            }
+                            i_cols = [col for col in t_cols if col in c_map]
+                            i_vals = [c_map[col] for col in i_cols]
+                            c.execute(f"INSERT INTO closed_equity_trades ({', '.join(i_cols)}) VALUES ({', '.join(['?']*len(i_vals))})", i_vals)
 
-                    if new_step == "TP1_DONE":
-                        c.execute(
-                            "UPDATE speculative_equities SET quantity = ?, price_entry = ?, amount_eur = ?, step = ?, sl_price = MAX(sl_price, ?) WHERE id = ?",
-                            (disc["adjusted_qty"], disc["adjusted_pru"], disc["adjusted_amount_eur"], new_step, disc["adjusted_pru"], d_id),
-                        )
-                    else:
-                        c.execute(
-                            "UPDATE speculative_equities SET quantity = ?, price_entry = ?, amount_eur = ?, step = ? WHERE id = ?",
-                            (disc["adjusted_qty"], disc["adjusted_pru"], disc["adjusted_amount_eur"], new_step, d_id),
-                        )
-                    conn.commit()
-                    conn.close()
+                        if new_step == "TP1_DONE":
+                            c.execute(
+                                "UPDATE speculative_equities SET quantity = ?, price_entry = ?, amount_eur = ?, step = ?, sl_price = MAX(sl_price, ?) WHERE id = ?",
+                                (disc["adjusted_qty"], disc["adjusted_pru"], disc["adjusted_amount_eur"], new_step, disc["adjusted_pru"], d_id),
+                            )
+                        else:
+                            c.execute(
+                                "UPDATE speculative_equities SET quantity = ?, price_entry = ?, amount_eur = ?, step = ? WHERE id = ?",
+                                (disc["adjusted_qty"], disc["adjusted_pru"], disc["adjusted_amount_eur"], new_step, d_id),
+                            )
+                        conn.commit()
+                    finally:
+                        conn.close()
                     get_cached_open_speculative_equities.clear()
                     get_cached_equity_reconciliation.clear()
                     send_telegram_notify(
@@ -1502,35 +1507,37 @@ elif _eq_selected == _EQ_NAV_LABELS[5]:
                     )
 
             conn_sync = get_connection()
-            cur_sync = conn_sync.cursor()
             closed_reclass = []
-            for r in rows_snapshot:
-                ytkr_clean = str(r["yahoo_ticker"] or "").strip()
-                isin_clean = str(r["isin"] or "").strip()
-                if ytkr_clean:
-                    cur_sync.execute(
-                        "UPDATE speculative_equities SET yahoo_ticker = ? WHERE symbol = ? AND account = ? AND status = 'OPEN'",
-                        (ytkr_clean, r["name"], r["account"]),
-                    )
-                if r["bucket"] != "CT_SPECULATIVE":
-                    if isin_clean:
+            try:
+                cur_sync = conn_sync.cursor()
+                for r in rows_snapshot:
+                    ytkr_clean = str(r["yahoo_ticker"] or "").strip()
+                    isin_clean = str(r["isin"] or "").strip()
+                    if ytkr_clean:
                         cur_sync.execute(
-                            "SELECT id FROM speculative_equities WHERE status = 'OPEN' AND ((symbol = ? AND account = ?) OR (isin = ? AND account = ?))",
-                            (r["name"], r["account"], isin_clean, r["account"]),
+                            "UPDATE speculative_equities SET yahoo_ticker = ? WHERE symbol = ? AND account = ? AND status = 'OPEN'",
+                            (ytkr_clean, r["name"], r["account"]),
                         )
-                    else:
-                        cur_sync.execute(
-                            "SELECT id FROM speculative_equities WHERE status = 'OPEN' AND symbol = ? AND account = ?",
-                            (r["name"], r["account"]),
-                        )
-                    for (tid_c,) in cur_sync.fetchall():
-                        cur_sync.execute(
-                            "UPDATE speculative_equities SET status = 'RECLASSIFIED_CORE', step = 'CLOSED', closed_at = datetime('now') WHERE id = ?",
-                            (tid_c,),
-                        )
-                        closed_reclass.append(r["name"])
-            conn_sync.commit()
-            conn_sync.close()
+                    if r["bucket"] != "CT_SPECULATIVE":
+                        if isin_clean:
+                            cur_sync.execute(
+                                "SELECT id FROM speculative_equities WHERE status = 'OPEN' AND ((symbol = ? AND account = ?) OR (isin = ? AND account = ?))",
+                                (r["name"], r["account"], isin_clean, r["account"]),
+                            )
+                        else:
+                            cur_sync.execute(
+                                "SELECT id FROM speculative_equities WHERE status = 'OPEN' AND symbol = ? AND account = ?",
+                                (r["name"], r["account"]),
+                            )
+                        for (tid_c,) in cur_sync.fetchall():
+                            cur_sync.execute(
+                                "UPDATE speculative_equities SET status = 'RECLASSIFIED_CORE', step = 'CLOSED', closed_at = datetime('now') WHERE id = ?",
+                                (tid_c,),
+                            )
+                            closed_reclass.append(r["name"])
+                conn_sync.commit()
+            finally:
+                conn_sync.close()
             get_cached_all_classifications.clear()
             get_cached_open_speculative_equities.clear()
             get_cached_equity_reconciliation.clear()
@@ -1547,8 +1554,8 @@ elif _eq_selected == _EQ_NAV_LABELS[5]:
     new_bonus = env_c3.number_input("🎯 Prime Annuelle Nette (€)", value=float(os.getenv("ANNUAL_BONUS_NET_EUR", "8000.0")), step=500.0)
 
     if st.button("💾 Mettre à jour les paramètres dans .env"):
-        if os.path.exists(".env"):
-            with open(".env", "r", encoding="utf-8") as f:
+        if os.path.exists(_ENV_PATH):
+            with open(_ENV_PATH, "r", encoding="utf-8") as f:
                 env_lines = f.readlines()
             updates = {
                 "EMERGENCY_FUND_BUFFER_EUR": f"{new_buffer:.2f}",
@@ -1567,7 +1574,7 @@ elif _eq_selected == _EQ_NAV_LABELS[5]:
             for k, v in updates.items():
                 if k not in seen_keys:
                     new_env_lines.append(f"{k}={v}\n")
-            with open(".env", "w", encoding="utf-8") as f:
+            with open(_ENV_PATH, "w", encoding="utf-8") as f:
                 f.writelines(new_env_lines)
             st.cache_data.clear()
             send_telegram_notify(f"⚙️ *PARAMÈTRES PATRIMONIAUX MIS À JOUR*\n• Buffer Livret A : **{new_buffer:,.0f} €**")

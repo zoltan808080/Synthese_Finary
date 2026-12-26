@@ -144,6 +144,15 @@ def get_kraken_cash_and_trades():
   }
 
   cash_eur = 0.0
+  usd_eur = 0.90
+  try:
+    fx_res = requests.get("https://api.kraken.com/0/public/Ticker?pair=USDCUR", timeout=3)
+    if fx_res.status_code != 200 or fx_res.json().get("error"):
+      fx_res = requests.get("https://www.okx.com/api/v5/market/ticker?instId=USDC-EUR", timeout=3)
+      if fx_res.status_code == 200 and fx_res.json().get("data"):
+        usd_eur = float(fx_res.json()["data"][0].get("last", 0.90))
+  except Exception:
+    pass
   try:
     res = requests.post(
         f"https://api.kraken.com{url_path}",
@@ -154,8 +163,10 @@ def get_kraken_cash_and_trades():
     if res.status_code == 200:
       balances = res.json().get("result", {})
       for asset, val in balances.items():
-        if asset in ["ZEUR", "EUR", "ZUSD", "USD", "USDT"]:
+        if asset in ["ZEUR", "EUR"]:
           cash_eur += float(val)
+        elif asset in ["ZUSD", "USD", "USDT", "USDC"]:
+          cash_eur += float(val) * usd_eur
   except Exception as e:
     logging.warning(f"⚠️ Erreur solde Kraken : {e}")
 
@@ -345,7 +356,10 @@ def get_okx_cash_and_trades():
     return 0.0
 
   timestamp = (
-      str(time.time()).split(".")[0] + "." + str(time.time()).split(".")[1][:3]
+      datetime.datetime.now(datetime.timezone.utc).strftime(
+          "%Y-%m-%dT%H:%M:%S.%f"
+      )[:-3]
+      + "Z"
   )
   message = f"{timestamp}GET/api/v5/account/balance"
   mac = hmac.new(
@@ -364,6 +378,13 @@ def get_okx_cash_and_trades():
   }
 
   cash_eur = 0.0
+  usd_eur = 0.90
+  try:
+    fx_res = requests.get("https://www.okx.com/api/v5/market/ticker?instId=USDC-EUR", timeout=3)
+    if fx_res.status_code == 200 and fx_res.json().get("data"):
+      usd_eur = float(fx_res.json()["data"][0].get("last", 0.90))
+  except Exception:
+    pass
   try:
     res = requests.get(
         "https://okx-proxy-eu.vercel.app/api/v5/account/balance",
@@ -371,10 +392,14 @@ def get_okx_cash_and_trades():
         timeout=8,
     )
     if res.status_code == 200:
-      details = res.json().get("data", [{}])[0].get("details", [])
+      data_list = res.json().get("data") or []
+      details = data_list[0].get("details", []) if data_list else []
       for item in details:
-        if item.get("ccy") in ["EUR", "USDT", "USDC"]:
-          cash_eur += float(item.get("eqUsdt", item.get("eq", 0)))
+        ccy = item.get("ccy")
+        if ccy == "EUR":
+          cash_eur += float(item.get("eq", 0) or 0)
+        elif ccy in ["USDT", "USDC", "USD"]:
+          cash_eur += float(item.get("eq", item.get("eqUsdt", 0)) or 0) * usd_eur
   except Exception as e:
     logging.warning(f"⚠️ Erreur solde OKX : {e}")
 
@@ -491,9 +516,9 @@ def get_kraken_crypto_balances():
           if not clean_asset:
             temp = re.sub(r"(\.S|\.M|\.P|\d+\.S)$", "", asset)
 
-            if temp.startswith("ETH"):
+            if temp in {"ETH", "ETH2", "XETH"}:
               clean_asset = "ETH"
-            elif temp.startswith("XBT") or temp.startswith("XXBT"):
+            elif temp in {"XBT", "XXBT", "BTC"}:
               clean_asset = "BTC"
             elif (
                 len(temp) == 4

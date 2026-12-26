@@ -49,6 +49,9 @@ def run_equity_auto_tpsl_cycle(manual_trigger=False):
     for row in auto_positions:
         t_id, sym, ytick, acc, isin, entry_p, qty, amt_eur, tp1, tp2, sl, step, auto_flag, cw8_e, hwm, taken_at = row
         m = metrics_map.get(ytick, {})
+        if m.get("fx_error") or (ytick and m.get("currency") and m.get("currency") != "EUR"):
+            logs.append(f"⚠️ **{sym}** (`{ytick}`) ignoré : conversion FX EUR indisponible.")
+            continue
         live_p = m.get("price", 0.0) or entry_p
         pnl_pct = ((live_p - entry_p) / entry_p * 100.0) if entry_p > 0 else 0.0
         days_open = 0

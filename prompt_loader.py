@@ -53,6 +53,9 @@ def get_system_prompt(template_name: str) -> str:
 
     try:
         role_instructions = template_file.read_text(encoding="utf-8").strip()
+        # Ne pas injecter la doctrine Crypto (project_rules.md) dans les prompts Actions/ETF ou Patrimoine global
+        if clean_name.startswith("equity_") or clean_name == "wealth_advisory":
+            return role_instructions
         if not rules:
             return role_instructions
         return f"{rules}\n\n---\n\n# CONSIGNES SPÉCIFIQUES DU RÔLE\n{role_instructions}"

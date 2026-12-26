@@ -93,7 +93,7 @@ def fetch_yahoo_ticker_metrics(ticker, include_intraday=True):
                     valid_ohlc = [
                         (float(h), float(l), float(c))
                         for h, l, c in zip(highs, lows, closes)
-                        if c is not None and c > 0
+                        if h is not None and l is not None and c is not None and c > 0
                     ]
                     valid_c = [x[2] for x in valid_ohlc]
 
@@ -216,6 +216,11 @@ def fetch_bulk_equity_metrics(tickers_list, include_intraday=True):
                 m["sma_200"] = round(m["sma_200"] / divisor, 4)
             m["fx_rate_eur"] = round(divisor, 5)
             m["currency"] = "EUR"
+            m["fx_error"] = False
+        else:
+            logging.warning(f"⚠️ Conversion FX EUR indisponible pour {t} ({cur}) : prix neutralisé pour sécurité.")
+            m["price"] = 0.0
+            m["fx_error"] = True
 
     return metrics_map
 

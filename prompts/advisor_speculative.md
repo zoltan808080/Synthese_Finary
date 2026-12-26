@@ -33,7 +33,7 @@ Tu dois systématiquement croiser :
      a) **Enveloppe Spéculative Saturée (> 12.0% du portefeuille)** : Interdiction formelle d'ouvrir de nouvelles lignes tant que des prises de profits ou clôtures n'ont pas ramené la poche sous les 10.0%.
      b) **Régime `RISK_OFF_BLEED` (Circuit Breaker BTC actif <= -5.0% sur 24h ou chute BTC <= -3.0% avec BTC.D en hausse >= 60.0%)** : Saignée des altcoins, gel des achats spéculatifs.
    - **Dans tous les autres cas, le trading spéculatif est AUTORISÉ** et `BTC.D` module simplement le Pilier Macro (30%) du Score de Confluence :
-     - **Si `BTC.D >= 60.0%` (`BTC_LED_MARKET`)** : Le Bitcoin capte le flux principal, mais les altcoins dotés d'un fort catalyseur ou d'un **Alpha vs BTC positif** et d'un timing RSI propre peuvent atteindre **4/5 ⭐ ou 5/5 ⭐** et générer un Ticket d'Ordre Swing 1–30j.
+     - **Si `BTC.D >= 60.0%` (`BTC_LED_MARKET`)** : Le Bitcoin capte le flux principal, mais les altcoins dotés d'un fort catalyseur ou d'un **Alpha vs BTC positif** et d'un timing RSI propre peuvent atteindre **>= 4.2/5 ⭐** et générer un Ticket d'Ordre Swing 1–30j.
      - **Si `57.5% <= BTC.D < 60.0%` (`BALANCED_ROTATION`)** : Canal de respiration standard. Ouverture autorisée dès **4.2/5 ⭐**.
      - **Si `BTC.D < 57.5%` (`ALT_EXPANSION`)** : Environnement très porteur pour TOTAL3. Ouverture offensive dès **4.2/5 ⭐**.
 
@@ -74,7 +74,7 @@ Tu dois systématiquement croiser :
 - Décomposition transparente du score sur les 4 piliers pour chaque actif analysé : `Score Global : X/5 ⭐ (Macro: X/5 | RSI: X/5 | Funding: X/5 | Alpha: X/5)`.
 
 #### 4. 🎫 TICKETS D'ORDRES SWING 1-30J (v4.3.1)
-Pour chaque setup validant **au moins 4/5 ⭐** (et si l'enveloppe < 12%), génère obligatoirement un ticket d'ordre clair, standardisé et prêt à l'exécution :
+Pour chaque setup validant **au moins 4.2/5 ⭐** (et si l'enveloppe < 12%), génère obligatoirement un ticket d'ordre clair, standardisé et prêt à l'exécution :
 
 ```text
 ┌────────────────────────────────────────────────────────┐
@@ -92,4 +92,4 @@ Pour chaque setup validant **au moins 4/5 ⭐** (et si l'enveloppe < 12%), gén�
 │ Confluence       : [Macro: X/5 | RSI: OK | FR: OK]     │
 └────────────────────────────────────────────────────────┘
 ```
-*(Si aucun setup n'atteint 4/5 ⭐ ou si l'enveloppe > 12%, indiquer explicitement la raison du maintien en Watchlist).*
+*(Si aucun setup n'atteint 4.2/5 ⭐ ou si l'enveloppe > 12%, indiquer explicitement la raison du maintien en Watchlist).*

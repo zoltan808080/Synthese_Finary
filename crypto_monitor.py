@@ -491,7 +491,9 @@ def monitor_positions():
                     pnl_pct,
                     alpha_vs_btc_pct,
                     "ATTEINTE DE TP1 (+22% Swing)",
-                    tp1_price,
+                    sl_price,
+                    hours_open=hours_open,
+                    step=step,
                 )
                 msg = (
                     "🚀 *🎯 ALERTE SWING : TP1 ATTEINT !*\n\n"
@@ -516,7 +518,9 @@ def monitor_positions():
                     pnl_pct,
                     alpha_vs_btc_pct,
                     "ATTEINTE DE TP2 (+50% Extension)",
-                    tp2_price,
+                    sl_price,
+                    hours_open=hours_open,
+                    step=step,
                 )
                 msg = (
                     "🎯 *🚀 ALERTE SWING : TP2 ATTEINT !*\n\n"
@@ -546,6 +550,8 @@ def monitor_positions():
                     alpha_vs_btc_pct,
                     "RUPTURE STOP-LOSS",
                     sl_price,
+                    hours_open=hours_open,
+                    step=step,
                 )
                 pnl_eur_est = amount_eur * (pnl_pct / 100.0)
                 usd_rate = get_usd_to_eur_rate() or 0.89

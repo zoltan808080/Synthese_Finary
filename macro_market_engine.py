@@ -295,7 +295,7 @@ def evaluate_macro_regime(
         gatekeeper_desc = (
             f"🧭 RÉGIME BTC_LED_MARKET (BTC.D: {btc_dominance:.1f}% >= 60.0%, BTC 24h: {btc_24h_pct:+.2f}%) : "
             "Le Bitcoin mène le flux mais AUCUN blocage binaire n'est appliqué. Trading Moonbag et arbitrages CORE "
-            "AUTORISÉS sur les actifs démontrant un Alpha vs BTC positif et un timing RSI sain (Confluence globale >= 4/5 ⭐)."
+            "AUTORISÉS sur les actifs démontrant un Alpha vs BTC positif et un timing RSI sain (Confluence globale >= 4.2/5 ⭐)."
         )
     elif btc_dominance >= 57.5:
         regime = "BALANCED_ROTATION"
@@ -303,7 +303,7 @@ def evaluate_macro_regime(
         macro_pillar_score = "4.0/5 ⭐ (Conditions Nominales)"
         gatekeeper_desc = (
             f"⚖️ RÉGIME BALANCED_ROTATION (BTC.D: {btc_dominance:.1f}% entre 57.5% et 60.0%) : "
-            "Canal d'équilibre. Conditions nominales pour les rééquilibrages intra-CORE et les setups Moonbag (>= 4/5 ⭐)."
+            "Canal d'équilibre. Conditions nominales pour les rééquilibrages intra-CORE et les setups Moonbag (>= 4.2/5 ⭐)."
         )
     else:
         regime = "ALT_EXPANSION"

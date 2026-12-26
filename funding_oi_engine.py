@@ -36,10 +36,8 @@ def fetch_okx_funding_and_oi(symbol: str) -> dict:
         data = res.json().get("data", [])
         if data:
           open_interest_usd = float(
-              data[0].get("oiCcy", 0.0)
-          )  # OI exprimé en devise/USD
-          if open_interest_usd == 0:
-            open_interest_usd = float(data[0].get("oi", 0.0))
+              data[0].get("oiUsd") or data[0].get("oiCcy") or data[0].get("oi") or 0.0
+          )
           break
     except Exception:
       continue

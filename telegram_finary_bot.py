@@ -54,7 +54,7 @@ try:
 
   FUNDING_AVAILABLE = True
 except ImportError:
-  FUNDING_AVAILABLE = Falseo
+  FUNDING_AVAILABLE = False
 
 
 load_dotenv()
@@ -267,7 +267,7 @@ async def positions_command(
     amount_eur = float(t[4]) if len(t) > 4 and t[4] is not None else 0.0
     tp_price = float(t[5]) if len(t) > 5 and t[5] is not None else 0.0
     sl_price = float(t[7]) if len(t) > 7 and t[7] is not None else 0.0
-    taken_at = t[7] if len(t) > 7 else None
+    taken_at = t[10] if len(t) > 10 else None
 
     current_price = None
     try:
@@ -467,14 +467,16 @@ Consignes :
 3. Si la question nécessite des calculs de pourcentages ou de répartition, effectue-les précisément."""
 
     reply_text = await asyncio.to_thread(ask_gemini_sync, context_prompt)
-    await update.message.reply_text(reply_text)
+    for i in range(0, len(reply_text), 4000):
+      await update.message.reply_text(reply_text[i : i + 4000])
   except Exception as e:
     logging.error(f"Erreur traitement message : {e}")
     await update.message.reply_text(f"⚠️ Une erreur est survenue : {e}")
 
 
 if __name__ == "__main__":
-  if not BOT_TOKEN:
+  if not BOT_TOKEN or not ALLOWED_USER_ID:
+    logging.error("❌ TELEGRAM_BOT_TOKEN ou TELEGRAM_ALLOWED_USER_ID manquant.")
     exit(1)
 
   app = ApplicationBuilder().token(BOT_TOKEN).post_init(post_init).build()

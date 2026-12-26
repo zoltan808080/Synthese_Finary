@@ -452,44 +452,47 @@ def get_dynamic_speculative_candidates(top_n=15, min_volume_usd=1_500_000, force
 
     logging.info("🔍 Démarrage du Moteur de Découverte Dynamique (SSOT v4.3.2)...")
     session = get_http_session()
-    exclusions = get_portfolio_exclusions()
-    usd_eur_rate = get_usd_to_eur_rate(session)
-    btc_pnl_7d = fetch_btc_7d_pnl(session)
+    try:
+        exclusions = get_portfolio_exclusions()
+        usd_eur_rate = get_usd_to_eur_rate(session)
+        btc_pnl_7d = fetch_btc_7d_pnl(session)
 
-    raw_tickers = fetch_okx_liquid_spot_tickers(session, min_volume_usd=min_volume_usd)
-    btc_pnl_24h = 0.0
-    for t in raw_tickers:
-        if t["symbol"] == "BTC":
-            btc_pnl_24h = t["pnl_24h_pct"]
-            break
+        raw_tickers = fetch_okx_liquid_spot_tickers(session, min_volume_usd=min_volume_usd)
+        btc_pnl_24h = 0.0
+        for t in raw_tickers:
+            if t["symbol"] == "BTC":
+                btc_pnl_24h = t["pnl_24h_pct"]
+                break
 
-    eligible_pool = [t for t in raw_tickers if t["symbol"] not in exclusions]
-    logging.info(
-        f"📊 {len(raw_tickers)} paires liquides (BTC 24h: {btc_pnl_24h:+.2f}%, 7j: {btc_pnl_7d:+.2f}%) "
-        f"➔ {len(eligible_pool)} éligibles."
-    )
+        eligible_pool = [t for t in raw_tickers if t["symbol"] not in exclusions]
+        logging.info(
+            f"📊 {len(raw_tickers)} paires liquides (BTC 24h: {btc_pnl_24h:+.2f}%, 7j: {btc_pnl_7d:+.2f}%) "
+            f"➔ {len(eligible_pool)} éligibles."
+        )
 
-    if not eligible_pool:
-        fallback_syms = ["APT", "SEI", "TIA", "AAVE", "INJ", "ENA", "JUP", "KAS"]
-        eligible_pool = [
-            {"symbol": s, "inst_id": f"{s}-USDT", "exchange": "OKX", "last_price": 0.0, "volume_24h_usd": 25e6, "pnl_24h_pct": 0.0}
-            for s in fallback_syms if s not in exclusions
-        ]
+        if not eligible_pool:
+            fallback_syms = ["APT", "SEI", "TIA", "AAVE", "INJ", "ENA", "JUP", "KAS"]
+            eligible_pool = [
+                {"symbol": s, "inst_id": f"{s}-USDT", "exchange": "OKX", "last_price": 0.0, "volume_24h_usd": 25e6, "pnl_24h_pct": 0.0}
+                for s in fallback_syms if s not in exclusions
+            ]
 
-    pool_to_scan = sorted(eligible_pool, key=lambda x: x["volume_24h_usd"], reverse=True)[:45]
-    enriched_candidates = []
-    with ThreadPoolExecutor(max_workers=6) as executor:
-        futures = {
-            executor.submit(
-                fetch_token_tech_micro_metrics, session, cand, btc_pnl_24h, btc_pnl_7d, usd_eur_rate
-            ): cand
-            for cand in pool_to_scan
-        }
-        for future in as_completed(futures):
-            try:
-                enriched_candidates.append(future.result())
-            except Exception:
-                pass
+        pool_to_scan = sorted(eligible_pool, key=lambda x: x["volume_24h_usd"], reverse=True)[:45]
+        enriched_candidates = []
+        with ThreadPoolExecutor(max_workers=6) as executor:
+            futures = {
+                executor.submit(
+                    fetch_token_tech_micro_metrics, session, cand, btc_pnl_24h, btc_pnl_7d, usd_eur_rate
+                ): cand
+                for cand in pool_to_scan
+            }
+            for future in as_completed(futures):
+                try:
+                    enriched_candidates.append(future.result())
+                except Exception:
+                    pass
+    finally:
+        session.close()
 
     enriched_candidates.sort(key=lambda x: x["speculative_score"], reverse=True)
     final_candidates = enriched_candidates[:top_n]
