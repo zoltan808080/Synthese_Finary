@@ -19,11 +19,14 @@ Jalon 5 (Module Salarial, Cash-Flow Global & Indépendance Financière) :
 """
 
 import os
+import re
 import json
 import logging
 import http.cookiejar
 import datetime
 import smtplib
+import concurrent.futures
+from pathlib import Path
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 import pyotp
@@ -52,9 +55,16 @@ def _budget_to_thinking_level(budget: int) -> str | None:
         return "MEDIUM"
     return "HIGH"
 
-load_dotenv()
-HISTORY_FILE = "portfolio_history.json"
-ADVISORY_PROMPT_FILE = "prompts/wealth_advisory.md"
+BASE_DIR = Path(__file__).resolve().parent
+load_dotenv(BASE_DIR / ".env")
+HISTORY_FILE = str(BASE_DIR / "portfolio_history.json")
+ADVISORY_PROMPT_FILE = str(BASE_DIR / "prompts" / "wealth_advisory.md")
+
+_FRENCH_MONTHS = {
+    1: "Janvier", 2: "Février", 3: "Mars", 4: "Avril",
+    5: "Mai", 6: "Juin", 7: "Juillet", 8: "Août",
+    9: "Septembre", 10: "Octobre", 11: "Novembre", 12: "Décembre",
+}
 
 # Cibles patrimoniales configurables (.env avec defaults alignés sur votre profil réel)
 TARGET_ACTIONS_PCT = float(os.getenv("TARGET_ACTIONS_PCT", "90.0"))
@@ -112,11 +122,12 @@ except ImportError:
     EQUITY_MACRO_AVAILABLE = False
 
 
-def extract_jwt_token(filepath="jwt.json"):
-    if not os.path.exists(filepath):
+def extract_jwt_token(filepath=None):
+    target = str(BASE_DIR / "jwt.json") if filepath is None else filepath
+    if not os.path.exists(target):
         return None
     try:
-        with open(filepath, "r", encoding="utf-8") as f:
+        with open(target, "r", encoding="utf-8") as f:
             raw = f.read().strip()
         if raw.startswith("eyJ") or raw.startswith('"eyJ'):
             return raw.strip('"\'')
@@ -144,15 +155,16 @@ def extract_jwt_token(filepath="jwt.json"):
 
 def _build_session_from_disk():
     session = curl_requests.Session(impersonate="chrome110")
-    token = extract_jwt_token("jwt.json")
+    token = extract_jwt_token()
     if token:
         clean_token = token.strip('"\'')
         session.headers["Authorization"] = f"Bearer {clean_token}"
         session.headers["x-auth-token"] = clean_token
 
-    if os.path.exists("localCookiesMozilla.txt"):
+    cookies_path = str(BASE_DIR / "localCookiesMozilla.txt")
+    if os.path.exists(cookies_path):
         try:
-            cj = http.cookiejar.MozillaCookieJar("localCookiesMozilla.txt")
+            cj = http.cookiejar.MozillaCookieJar(cookies_path)
             cj.load(ignore_discard=True, ignore_expires=True)
             for cookie in cj:
                 session.cookies.set(cookie.name, cookie.value, domain=cookie.domain, path=cookie.path)
@@ -416,18 +428,6 @@ def extract_finary_cash_and_savings(invest_data, holdings_data=None):
     savings_details = []
 
     res_inv = invest_data.get("result", invest_data) if isinstance(invest_data, dict) else {}
-    _open_play_isins, _open_play_names = set(), set()
-    try:
-        from equity_db_manager import get_open_speculative_equities, get_all_classifications
-        for _r in get_open_speculative_equities():
-            if _r[1]: _open_play_names.add(str(_r[1]).strip().upper())
-            if len(_r) > 4 and _r[4]: _open_play_isins.add(str(_r[4]).strip().upper())
-        for _c in get_all_classifications():
-            if _c.get('bucket') == 'CT_SPECULATIVE':
-                _open_play_names.add(str(_c['name']).strip().upper())
-                if _c.get('isin'): _open_play_isins.add(str(_c['isin']).strip().upper())
-    except Exception:
-        pass
     for acc in res_inv.get("accounts", []):
         acc_name = acc.get("name", "Courtage")
         explicit_cash = float(acc.get("cash_balance") or acc.get("buying_power") or acc.get("available_cash") or 0.0)
@@ -527,15 +527,16 @@ def compute_equity_4_pockets_breakdown(invest_data, cash_details):
     en 4 poches étanches : LT_SALARIAL, MT_CORE_ETF, CT_SPECULATIVE et CASH_BOURSE.
     """
     class_map = {}
-    open_spec_count = 0
+    open_spec_rows = []
     if EQUITY_DB_AVAILABLE:
         try:
             init_equity_db()
             for c in get_all_classifications():
                 class_map[c["asset_key"]] = c
-            open_spec_count = len(get_open_speculative_equities())
+            open_spec_rows = get_open_speculative_equities()
         except Exception as e:
             logging.warning(f"⚠️ Erreur lecture equity_wealth.db : {e}")
+    open_spec_count = len(open_spec_rows)
 
     salarial_kw = [
         "PEE", "PEG", "PERCO", "PERO", "EGEPARGNE", "EGÉPARGNE",
@@ -552,13 +553,7 @@ def compute_equity_4_pockets_breakdown(invest_data, cash_details):
     val_mt = 0.0
     val_ct = 0.0
     spec_lines = []
-    spec_db_map = {}
-    if EQUITY_DB_AVAILABLE:
-        try:
-            for r in get_open_speculative_equities():
-                spec_db_map[(r[1], r[3])] = r
-        except Exception:
-            pass
+    spec_db_map = {(r[1], r[3]): r for r in open_spec_rows}
 
     res_inv = invest_data.get("result", invest_data) if isinstance(invest_data, dict) else {}
     for acc in res_inv.get("accounts", []):
@@ -777,7 +772,6 @@ def compute_asset_allocation(kpis):
 
 
 def audit_equity_concentration(current_snap):
-    _salarial_excl = ("ECUREUIL", "ÉCUREUIL", "EGEPARGNE", "EGÉPARGNE", "PEE", "PERCO", "PERO", "PROFIL 90", "PROFIL EQUILIBRE")
     total_invest = current_snap.get("total_invest", 0.0)
     if total_invest <= 0:
         return []
@@ -1157,6 +1151,7 @@ def render_passive_income_card_html(div_metrics, re_data):
     loyer_annuel = re_data.get("annual_rent_lmnp", 9492.0)
     mensualite_pret = re_data.get("monthly_loan_payment", DEFAULT_LOAN_PAYMENT_EUR)
     cash_flow_net_mensuel = mensuel - mensualite_pret
+    autofin_pct = (mensuel / mensualite_pret * 100.0) if mensualite_pret > 0 else 0.0
 
     return f"""
     <!-- CARTE MOTEUR DE RENTE & CASH-FLOW PASSIF -->
@@ -1187,7 +1182,7 @@ def render_passive_income_card_html(div_metrics, re_data):
                             <div style="font-size: 11px; color: #475569; margin-top: 4px; line-height: 1.4;">
                                 • Loyers LMNP (Clair Fontenay) : <b>{loyer_annuel:,.2f} €</b> ({loyer_mensuel:,.2f} €/m)<br>
                                 • Dividendes Portefeuille Titres : <b>{div_annuel:,.2f} €</b><br>
-                                • Intérêts Livret A LCL (3.0%) : <b>{livret_interet:,.2f} €</b>
+                                • Intérêts Livret A LCL ({LIVRET_A_RATE_PCT:.1f}%) : <b>{livret_interet:,.2f} €</b>
                             </div>
                         </td>
                         <td class="alloc-col" style="width: 50%; padding-left: 8px; vertical-align: top; border-left: 1px dashed #e2e8f0;">
@@ -1199,7 +1194,7 @@ def render_passive_income_card_html(div_metrics, re_data):
                                 Effort Net d'Épargne : {cash_flow_net_mensuel:,.2f} € / mois
                             </div>
                             <div style="font-size: 11px; color: #166534; margin-top: 4px; line-height: 1.3;">
-                                ✓ Vos revenus passifs autofinancent <b>57%</b> de la charge de crédit de la RP.
+                                ✓ Vos revenus passifs autofinancent <b>{autofin_pct:.0f}%</b> de la charge de crédit de la RP.
                             </div>
                         </td>
                     </tr>
@@ -1514,6 +1509,18 @@ def build_responsive_email_wrapper(title, total_today, kpi_data, benchmarks, equ
 
     immo_360_html = render_real_estate_360_card_html(kpi_data, re_data) if period_type == "monthly" else ""
 
+    h_kpi = kpi_data.get(horizon_key, {})
+    h_pct = h_kpi.get("pct", 0.0)
+    h_diff = h_kpi.get("diff", 0.0)
+    cw8_ret = benchmarks.get("MSCI World", {}).get(horizon_key, 0.0)
+    alpha_cw8 = h_pct - cw8_ret
+    dry_p = alloc.get("cash_details", {}).get("total_dry_powder", 0.0)
+    vix_val = eq_pockets.get("macro_compass", {}).get("vix", 0.0)
+    preheader_txt = (
+        f"Patrimoine {total_today:,.0f} € ({h_diff:+,.0f} € / {h_pct:+.2f}%) • "
+        f"Alpha CW8 {alpha_cw8:+.2f}% • Poudre sèche {dry_p:,.0f} € • VIX {vix_val:.1f}"
+    )
+
     return f"""<!DOCTYPE html>
 <html lang="fr" xmlns="http://www.w3.org/1999/xhtml">
 <head>
@@ -1528,6 +1535,7 @@ def build_responsive_email_wrapper(title, total_today, kpi_data, benchmarks, equ
         table, td {{ mso-table-lspace: 0pt; mso-table-rspace: 0pt; }}
         img {{ -ms-interpolation-mode: bicubic; border: 0; outline: none; text-decoration: none; }}
         body {{ margin: 0; padding: 20px 0; background-color: #f3f4f6; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; }}
+        pre {{ white-space: pre-wrap; word-wrap: break-word; font-size: 11px; line-height: 1.45; background-color: #0f172a; color: #e2e8f0; padding: 12px 14px; border-radius: 8px; border-left: 4px solid #38bdf8; overflow-x: auto; }}
         
         @media only screen and (max-width: 580px) {{
             .main-container {{ width: 100% !important; border-radius: 0 !important; }}
@@ -1535,7 +1543,6 @@ def build_responsive_email_wrapper(title, total_today, kpi_data, benchmarks, equ
             .alloc-col {{ display: block !important; width: 100% !important; padding: 8px 4px !important; border-bottom: 1px solid #f1f5f9; }}
             .mobile-padding {{ padding: 16px 12px !important; }}
             .hero-amount {{ font-size: 28px !important; }}
-        pre {{ white-space: pre-wrap; word-wrap: break-word; font-size: 11px; background-color: #0f172a; color: #e2e8f0; padding: 12px; border-radius: 8px; border-left: 4px solid #38bdf8; }}
         }}
         @media (prefers-color-scheme: dark) {{
             body {{ background-color: #0f172a !important; color: #f8fafc !important; }}
@@ -1545,6 +1552,9 @@ def build_responsive_email_wrapper(title, total_today, kpi_data, benchmarks, equ
     </style>
 </head>
 <body style="margin: 0; padding: 20px 0; background-color: #f3f4f6;">
+    <div style="display:none;font-size:1px;color:#f3f4f6;line-height:1px;max-height:0px;max-width:0px;opacity:0;overflow:hidden;">
+        {preheader_txt}
+    </div>
     <center>
         <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" style="table-layout: fixed;">
             <tr>
@@ -1703,7 +1713,7 @@ def generate_enhanced_analysis_html(kpi_data, movers_data, top_positions, benchm
   • Crypto-actifs   : {alloc['crypto']['val']:,.2f} € ({alloc['crypto']['pct']:.1f}% vs cible {alloc['crypto']['target']:.0f}%)
   • Poudre Sèche    : {alloc['cash']['val']:,.2f} € ({alloc['cash']['pct']:.1f}% vs cible {alloc['cash']['target']:.0f}%)
 - Détail Trésorerie :
-  • Poudre Sèche active : {cd.get('total_dry_powder', 0):,.2f} € (Stables crypto: {cd.get('crypto_cash', 0):,.2f} € | Espèces courtage: {cd.get('brokerage_cash', 0):,.2f} € | Surplus Livret A: {cd.get('arbitrable_savings', 0):,.2f} €)
+  • Poudre Sèche active : {cd.get('total_dry_powder', 0):,.2f} € (Stables crypto: {cd.get('crypto_cash', 0):,.2f} € | Espèces courtage: {cd.get('brokerage_cash', 0):,.2f} € [{brokerage_details_str}] | Surplus Livret A: {cd.get('arbitrable_savings', 0):,.2f} €)
   • Matelas de Sécurité Sanctuarisé (Livret A LCL) : {cd.get('emergency_cushion', 0):,.2f} € (Exclu des investissements)
 - Métriques Immobilières & Bilan 360° :
   • Immobilier Brut : {re_data['total_gross_re']:,.2f} € (RP 6 Rue Blanchard: 458 k€ | Locatif LMNP 2 Allée Valéry Larbaud: 165,4 k€)
@@ -1733,7 +1743,7 @@ VIGIE SURCONCENTRATION ACTIONS (SEUIL > 10%) :
 
 MOUVEMENTS DE LA PÉRIODE ({period_type.upper()}) :
 {movers_data}
-
+{closed_summary_block}
 PRINCIPALES POSITIONS EN PORTEFEUILLE :
 {", ".join(top_positions)}
 
@@ -1772,6 +1782,19 @@ RÈGLES STRICTES DE FORMATAGE & FIABILITÉ :
         modeles = ["gemini-helium", "gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"]
         _t_budget = 1024
 
+    def _call_with_timeout(cli, m_name, cfg_obj, timeout_sec=60):
+        ex = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+        try:
+            fut = ex.submit(
+                cli.models.generate_content,
+                model=m_name,
+                contents=prompt,
+                config=cfg_obj,
+            )
+            return fut.result(timeout=timeout_sec)
+        finally:
+            ex.shutdown(wait=False, cancel_futures=True)
+
     for modele in modeles:
         is_hydrogen = any(k in modele.lower() for k in ("hydrogen", "helium"))
         cfg_search = {"tools": [{"google_search": {}}]}
@@ -1782,12 +1805,8 @@ RÈGLES STRICTES DE FORMATAGE & FIABILITÉ :
 
         try:
             logging.info(f"🤖 Tentative d'analyse avec {modele} (avec recherche Web)...")
-            response = active_client.models.generate_content(
-                model=modele,
-                contents=prompt,
-                config=cfg_search
-            )
-            if response.text:
+            response = _call_with_timeout(active_client, modele, cfg_search, timeout_sec=60)
+            if response and response.text:
                 clean_ai_html = response.text.replace("```html", "").replace("```", "").strip()
                 return build_responsive_email_wrapper(
                     titles[period_type], kpi_data["total_today"], kpi_data, benchmarks,
@@ -1801,26 +1820,36 @@ RÈGLES STRICTES DE FORMATAGE & FIABILITÉ :
             logging.warning(f"⚠️ Recherche Web ou modèle {modele} indisponible ({e}). Bascule en mode standard...")
 
         try:
-            response = active_client.models.generate_content(
-                model=modele,
-                contents=prompt,
-                config=cfg_std if cfg_std else None
-            )
-            if response.text:
+            response = _call_with_timeout(active_client, modele, cfg_std if cfg_std else None, timeout_sec=60)
+            if response and response.text:
                 clean_ai_html = response.text.replace("```html", "").replace("```", "").strip()
                 return build_responsive_email_wrapper(
                     titles[period_type], kpi_data["total_today"], kpi_data, benchmarks,
                     equity_alerts, div_metrics, re_data, sal_data, eq_pockets, clean_ai_html, f"{modele} (Standard)", period_type, current_horizon
                 )
         except Exception as e:
+            err_s = str(e)
+            if "402" in err_s and free_client and active_client is not free_client:
+                logging.warning("🔀 Crédit Paid épuisé (402) en mode standard : bascule sur GEMINI_API_KEY_FREE.")
+                active_client = free_client
             logging.error(f"❌ Échec du modèle {modele} en mode standard : {e}")
 
         time.sleep(2)
 
-    raise RuntimeError("❌ Tous les modèles Gemini et modes de recherche ont échoué.")
+    logging.error("⚠️ Tous les modèles Gemini ont échoué : envoi du digest en mode dégradé quantitatif.")
+    degraded_html = (
+        '<div style="background-color:#fef2f2;border:1px solid #fecaca;border-left:4px solid #dc2626;'
+        'border-radius:8px;padding:12px 14px;font-size:13px;color:#991b1b;">'
+        '<b>⚠️ Analyse IA temporairement indisponible :</b> les modèles Gemini n\'ont pas répondu dans le délai imparti. '
+        'Toutes les métriques quantitatives ci-dessus sont à jour.</div>'
+    )
+    return build_responsive_email_wrapper(
+        titles[period_type], kpi_data["total_today"], kpi_data, benchmarks,
+        equity_alerts, div_metrics, re_data, sal_data, eq_pockets, degraded_html, "Mode Dégradé Quantitatif", period_type, current_horizon
+    )
 
 
-def send_email_html(subject, html_content):
+def send_email_html(subject, html_content, plain_text=None):
     smtp_server = os.getenv("SMTP_SERVER", "smtp.gmail.com")
     smtp_port = int(os.getenv("SMTP_PORT", "587"))
     smtp_email = os.getenv("SMTP_EMAIL")
@@ -1835,6 +1864,12 @@ def send_email_html(subject, html_content):
     msg['From'] = smtp_email
     msg['To'] = recipient
     msg['Subject'] = subject
+
+    if not plain_text:
+        plain_text = re.sub(r"<style[\s\S]*?</style>", "", html_content, flags=re.IGNORECASE)
+        plain_text = re.sub(r"<[^>]+>", " ", plain_text)
+        plain_text = re.sub(r"\s+", " ", plain_text).strip()[:2000]
+    msg.attach(MIMEText(plain_text, 'plain', 'utf-8'))
     msg.attach(MIMEText(html_content, 'html', 'utf-8'))
 
     try:
@@ -1896,6 +1931,16 @@ def run_digest():
     logging.info("📈 Récupération des cours des indices de référence (CAC 40, S&P 500, MSCI World, BTC)...")
     benchmarks = fetch_benchmark_returns()
 
+    # Sauvegarde atomique du snapshot AVANT Gemini/SMTP pour ne jamais perdre l'historique du jour
+    history_to_save = dict(history)
+    history_to_save[today_str] = current_snap
+    tmp_hist = f"{HISTORY_FILE}.tmp"
+    with open(tmp_hist, "w", encoding="utf-8") as f:
+        json.dump(history_to_save, f, indent=2)
+    os.replace(tmp_hist, HISTORY_FILE)
+
+    tot_k = kpi_data["total_today"] / 1000.0
+
     # 1. RAPPORT QUOTIDIEN
     daily_data_text, err = compute_movers_for_period(current_snap, history, target_days_ago=1)
     if daily_data_text:
@@ -1904,7 +1949,11 @@ def run_digest():
             kpi_data, daily_data_text, top_positions, benchmarks, equity_alerts, div_metrics, re_data, sal_data, eq_pockets, "daily"
         )
         if daily_html:
-            send_email_html(f"📊 Digest Quotidien — {today.strftime('%d/%m/%Y')}", daily_html)
+            d_kpi = kpi_data["24h"]
+            send_email_html(
+                f"📊 Digest {today.strftime('%d/%m')} : {d_kpi['pct']:+.2f}% ({d_kpi['diff']:+,.0f} €) • {tot_k:.1f} k€",
+                daily_html,
+            )
 
     # 2. RAPPORT HEBDOMADAIRE (Dimanche)
     if today.weekday() == 6:
@@ -1915,7 +1964,11 @@ def run_digest():
                 kpi_data, weekly_data_text, top_positions, benchmarks, equity_alerts, div_metrics, re_data, sal_data, eq_pockets, "weekly"
             )
             if weekly_html:
-                send_email_html(f"🗓️ Bilan Hebdomadaire — Semaine du {today.strftime('%d/%m/%Y')}", weekly_html)
+                w_kpi = kpi_data["7d"]
+                send_email_html(
+                    f"🗓️ Bilan Hebdo {today.strftime('%d/%m')} : {w_kpi['pct']:+.2f}% ({w_kpi['diff']:+,.0f} €) • {tot_k:.1f} k€",
+                    weekly_html,
+                )
 
     # 3. RAPPORT MENSUEL (1er du mois)
     if today.day == 1:
@@ -1926,13 +1979,12 @@ def run_digest():
                 kpi_data, monthly_data_text, top_positions, benchmarks, equity_alerts, div_metrics, re_data, sal_data, eq_pockets, "monthly"
             )
             if monthly_html:
-                send_email_html(f"📈 Synthèse Mensuelle — {today.strftime('%B %Y')}", monthly_html)
-
-    history[today_str] = current_snap
-    tmp_hist = f"{HISTORY_FILE}.tmp"
-    with open(tmp_hist, "w", encoding="utf-8") as f:
-        json.dump(history, f, indent=2)
-    os.replace(tmp_hist, HISTORY_FILE)
+                m_kpi = kpi_data["30d"]
+                fr_month = _FRENCH_MONTHS.get(today.month, today.strftime("%B"))
+                send_email_html(
+                    f"📈 Bilan Mensuel — {fr_month} {today.year} ({m_kpi['pct']:+.2f}% • {tot_k:.1f} k€)",
+                    monthly_html,
+                )
 
 
 if __name__ == "__main__":
