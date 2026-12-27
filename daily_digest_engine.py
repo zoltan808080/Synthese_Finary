@@ -840,7 +840,12 @@ def audit_equity_concentration(current_snap):
     if total_invest <= 0:
         return []
 
-    etf_keywords = ["ETF", "WORLD", "CW8", "WPEA", "S&P", "500", "STOXX", "MSCI", "LYXOR", "AMUNDI", "ISHARES", "PEA 0%", "EGEPARGNE", "EGÉPARGNE", "PROFIL EQUILIBRE", "PERCO", "PERO", "PEE", "LBPAM", "EDF"]
+    etf_keywords = [
+        "ETF", "WORLD", "CW8", "WPEA", "S&P", "500", "STOXX", "MSCI",
+        "LYXOR", "AMUNDI", "ISHARES", "PEA 0%", "EGEPARGNE", "EGÉPARGNE",
+        "PROFIL EQUILIBRE", "PROFIL 90", "PROFIL 50", "PROFIL 30", "PROFIL DYNAMIQUE",
+        "ECUREUIL", "ÉCUREUIL", "PERCO", "PERO", "PEE", "LBPAM", "EDF",
+    ]
     alerts = []
 
     for item_name, item_val in current_snap.get("holdings", {}).items():
@@ -1564,13 +1569,16 @@ def collect_closed_trades_summary(days: int) -> dict:
             from equity_db_manager import get_closed_equity_history
             for c in get_closed_equity_history():
                 c_date = str(c[9] or "")[:10]
-                if c_date >= cut:
+                pnl_e = float(c[6] or 0.0)
+                pnl_p = float(c[7] or 0.0)
+                reason_s = str(c[10] or "")
+                if c_date >= cut and not (abs(pnl_e) < 0.01 and abs(pnl_p) < 0.01) and not any(k in reason_s.upper() for k in ("GHOST", "RECLASSIFIED")):
                     items.append({
                         "source": "Actions",
                         "symbol": str(c[1]),
-                        "pnl_eur": float(c[6] or 0.0),
-                        "pnl_pct": float(c[7] or 0.0),
-                        "reason": str(c[10] or ""),
+                        "pnl_eur": pnl_e,
+                        "pnl_pct": pnl_p,
+                        "reason": reason_s,
                         "closed_at": c_date,
                     })
         except Exception:
@@ -1579,13 +1587,16 @@ def collect_closed_trades_summary(days: int) -> dict:
         from db_manager import get_closed_trades_history
         for c in get_closed_trades_history():
             c_date = str(c[9] or "")[:10]
-            if c_date >= cut:
+            pnl_e = float(c[6] or 0.0)
+            pnl_p = float(c[7] or 0.0)
+            reason_s = str(c[10] or "")
+            if c_date >= cut and not (abs(pnl_e) < 0.01 and abs(pnl_p) < 0.01) and not any(k in reason_s.upper() for k in ("GHOST", "RECLASSIFIED")):
                 items.append({
                     "source": "Crypto",
                     "symbol": str(c[1]),
-                    "pnl_eur": float(c[6] or 0.0),
-                    "pnl_pct": float(c[7] or 0.0),
-                    "reason": str(c[10] or ""),
+                    "pnl_eur": pnl_e,
+                    "pnl_pct": pnl_p,
+                    "reason": reason_s,
                     "closed_at": c_date,
                 })
     except Exception:
@@ -2013,6 +2024,21 @@ def generate_enhanced_analysis_html(kpi_data, movers_data, top_positions, benchm
     spec_detail_str = ", ".join(spec_list) if spec_list else "Aucune"
     b_det = cd.get("brokerage_cash_details") or []
     brokerage_details_str = " | ".join(b_det) if b_det else "N/A"
+
+    # Ventilation SSOT des 4 poches internes Crypto (évite toute contradiction avec le Cockpit Crypto)
+    crypto_4p_block = "Non disponible (déléguer toute décision intra-crypto au Cockpit Crypto SSOT)."
+    if CRYPTO_ADVISOR_AVAILABLE:
+        try:
+            c4 = calculate_unified_crypto_categories()
+            crypto_4p_block = (
+                f"Majeures (BTC/ETH): {c4.get('btc_eth', 0):,.2f} € ({c4.get('btc_eth_pct', 0):.1f}% vs cible 55%) | "
+                f"CORE: {c4.get('core', 0):,.2f} € ({c4.get('core_pct', 0):.1f}% vs cible 22%) | "
+                f"Spéculatif Swing: {c4.get('speculative', 0):,.2f} € ({c4.get('speculative_pct', 0):.1f}% vs cible 10% / max 12%) | "
+                f"Cash & Stables internes: {c4.get('stables_cash', 0):,.2f} € ({c4.get('stables_cash_pct', 0):.1f}% vs cible 13% nom. / 9% dyn.)"
+            )
+        except Exception:
+            pass
+
     closed_summary = None
     closed_summary_block = ""
     if period_type in ("weekly", "monthly"):
@@ -2046,6 +2072,8 @@ def generate_enhanced_analysis_html(kpi_data, movers_data, top_positions, benchm
   • 2. Cœur Indiciel & Fonds (MT_CORE_ETF) : {eq_pockets['mt_core_etf']['val']:,.2f} € ({eq_pockets['mt_core_etf']['pct']:.1f}%)
   • 3. Poche Spéculative 'Actions Chocs' (CT_SPECULATIVE) : {eq_pockets['ct_speculative']['val']:,.2f} € ({eq_pockets['ct_speculative']['pct']:.1f}% vs cap strict ≤ 6.0%) — Lignes : {spec_detail_str}
   • 4. Poudre Sèche Bourse : {eq_pockets['cash_bourse']['val']:,.2f} € ({eq_pockets['cash_bourse']['pct']:.1f}%)
+- Gouvernance Interne des 4 Poches Crypto (SSOT Cockpit Crypto — LECTURE SEULE POUR COHÉRENCE) :
+  • {crypto_4p_block}
 - Flux Financiers Globaux (Activité + Passif) :
   • Salaire Net du Mois en cours : {sal_data['current_month_salary']:,.2f} € {sal_data['detail_label']} (Socle mensuel: {sal_data['base_salary']:,.2f} €)
   • Revenus Passifs Mensuels : {div_metrics['monthly_passive_income']:,.2f} € / mois (Loyers LMNP 791 € + Dividendes titres + Intérêts Livret A)
@@ -2078,6 +2106,7 @@ CONSIGNES DE RÉDACTION :
    - Applique strictement la doctrine de l'horizon {period_type.upper()}.
    - Rappel formel : interdiction de suggérer une Assurance-Vie. Le **PEA BoursoBank** est ouvert et prioritaire pour les ETF Cœur (`WPEA`, `CW8`, `ESE`, `MEUD`). Travaille uniquement avec le CTO BoursoBank, le CTO LCL, le PEE avec abondement, Mon Petit Placement, la Crypto ou le surplus Livret A.
    - Respecte le cloisonnement des 4 poches Actions (Poche Spéculative plafonnée à 6 % max, profits recyclés vers le Cœur ETF MT/LT) et ne recommande JAMAIS de vendre 50% sur une ligne `[TP1_DONE / FREE RIDE]`, et distingue la Poudre Sèche immédiate ({cd.get('total_dry_powder', 0):,.2f} €) du Flux projeté fin de mois ({sal_data['net_free_cash_flow_month']:,.2f} €).
+   - PRINCIPE DE SUBSIDIARITÉ CRYPTO (STRICT) : Ne génère JAMAIS de ticket d'achat ou de vente sur un actif crypto spécifique (BTC, ETH, altcoins) et ne propose JAMAIS de dépenser les stablecoins internes OKX/Kraken (qui relèvent exclusivement du Cockpit Crypto SSOT et de sa réserve cash dynamique). Si la poche Crypto globale est sous-pondérée (< cible 8 %), tu peux uniquement suggérer un virement fiat externe vers la poche Crypto en renvoyant l'allocation interne (Majeures vs CORE vs Spéculatif) au Cockpit Crypto.
    - Si une opportunité nette se dégage, produis impérativement le ticket d'arbitrage normé dans un bloc <pre> stylisé.
 4. **📅 Agenda Financier & Catalyseurs Clés** :
    - Événements clés des 7 à 14 prochains jours pour les principales positions.
