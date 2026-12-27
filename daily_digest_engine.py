@@ -660,7 +660,9 @@ def build_current_snapshot(invest_data, crypto_data, holdings_data=None):
 
     res_cry = crypto_data.get("result", crypto_data) if isinstance(crypto_data, dict) else {}
     tot_cry = res_cry.get("total", {}) if isinstance(res_cry, dict) else {}
-    snapshot["total_crypto"] = float(tot_cry.get("amount", 0) or 0)
+    raw_total_crypto = float(tot_cry.get("amount", 0) or 0)
+    finary_crypto_stables = 0.0
+    _stable_tokens = {"USDT", "USDC", "USD COIN", "TETHER", "DAI", "FDUSD", "EURC", "USDE", "PYUSD", "BUSD", "TUSD", "EUR", "USD"}
 
     for acc in res_cry.get("accounts", []):
         acc_name = acc.get("name", "Inconnu")
@@ -668,13 +670,19 @@ def build_current_snapshot(invest_data, crypto_data, holdings_data=None):
         for item in cryptos:
             cry = item.get("crypto", {}) if isinstance(item.get("crypto"), dict) else {}
             item_name = cry.get("name") or item.get("name") or "Crypto inconnue"
+            item_code = str(cry.get("code") or cry.get("symbol") or "").upper().strip()
             item_val = float(item.get("current_value") or item.get("balance") or 0)
             item_qty = float(item.get("quantity") or 0.0)
             key_h = f"{item_name} ({acc_name})"
             snapshot["holdings"][key_h] = item_val
             snapshot["quantities"][key_h] = item_qty
+            if item_code in _stable_tokens or str(item_name).upper().strip() in _stable_tokens:
+                finary_crypto_stables += item_val
 
     cash_info = extract_finary_cash_and_savings(invest_data, holdings_data)
+    # Évite le double comptage des stablecoins crypto (déjà inclus dans total_dry_powder / cash_info["crypto_cash"])
+    deduct_stables = finary_crypto_stables if finary_crypto_stables > 0 else min(raw_total_crypto, cash_info.get("crypto_cash", 0.0))
+    snapshot["total_crypto"] = round(max(0.0, raw_total_crypto - deduct_stables), 2)
     snapshot["total_cash"] = cash_info["total_dry_powder"]
     snapshot["cash_details"] = cash_info
 
@@ -2039,6 +2047,19 @@ def generate_enhanced_analysis_html(kpi_data, movers_data, top_positions, benchm
         except Exception:
             pass
 
+    # Statuts qualitatifs MT_CORE_ETF issus de equity_wealth.db (cohérence avec le Cockpit Actions)
+    core_etf_meta_str = "Aucun statut spécifique enregistré."
+    if EQUITY_DB_AVAILABLE:
+        try:
+            from equity_db_manager import get_all_core_etf_metadata
+            _eq_meta = get_all_core_etf_metadata()
+            if _eq_meta:
+                core_etf_meta_str = " | ".join(
+                    f"{k}: {v.get('thesis_status', 'ACTIVE')}" for k, v in list(_eq_meta.items())[:12]
+                )
+        except Exception:
+            pass
+
     closed_summary = None
     closed_summary_block = ""
     if period_type in ("weekly", "monthly"):
@@ -2069,7 +2090,7 @@ def generate_enhanced_analysis_html(kpi_data, movers_data, top_positions, benchm
 - Gouvernance des 4 Poches Actions & Boussole Macro Bourse (SSOT equity_wealth.db) :
   • Boussole Macro Bourse : Régime {eq_pockets['macro_compass'].get('regime')} ({eq_pockets['macro_compass'].get('macro_stars')}/5 ⭐) | VIX : {eq_pockets['macro_compass'].get('vix')} | MSCI World vs SMA200 : {eq_pockets['macro_compass'].get('cw8_dist_sma200_pct'):+.1f}%
   • 1. Socle Salarial & Retraite (LT_SALARIAL) : {eq_pockets['lt_salarial']['val']:,.2f} € ({eq_pockets['lt_salarial']['pct']:.1f}%) [Intouchable]
-  • 2. Cœur Indiciel & Fonds (MT_CORE_ETF) : {eq_pockets['mt_core_etf']['val']:,.2f} € ({eq_pockets['mt_core_etf']['pct']:.1f}%)
+  • 2. Cœur Indiciel & Fonds (MT_CORE_ETF) : {eq_pockets['mt_core_etf']['val']:,.2f} € ({eq_pockets['mt_core_etf']['pct']:.1f}%) — Thèses BDD : {core_etf_meta_str}
   • 3. Poche Spéculative 'Actions Chocs' (CT_SPECULATIVE) : {eq_pockets['ct_speculative']['val']:,.2f} € ({eq_pockets['ct_speculative']['pct']:.1f}% vs cap strict ≤ 6.0%) — Lignes : {spec_detail_str}
   • 4. Poudre Sèche Bourse : {eq_pockets['cash_bourse']['val']:,.2f} € ({eq_pockets['cash_bourse']['pct']:.1f}%)
 - Gouvernance Interne des 4 Poches Crypto (SSOT Cockpit Crypto — LECTURE SEULE POUR COHÉRENCE) :
@@ -2105,7 +2126,7 @@ CONSIGNES DE RÉDACTION :
 3. **🎯 CONSEILS TACTIQUES & ARBITRAGES PATRIMONIAUX (HORIZON : {period_type.upper()})** :
    - Applique strictement la doctrine de l'horizon {period_type.upper()}.
    - Rappel formel : interdiction de suggérer une Assurance-Vie. Le **PEA BoursoBank** est ouvert et prioritaire pour les ETF Cœur (`WPEA`, `CW8`, `ESE`, `MEUD`). Travaille uniquement avec le CTO BoursoBank, le CTO LCL, le PEE avec abondement, Mon Petit Placement, la Crypto ou le surplus Livret A.
-   - Respecte le cloisonnement des 4 poches Actions (Poche Spéculative plafonnée à 6 % max, profits recyclés vers le Cœur ETF MT/LT) et ne recommande JAMAIS de vendre 50% sur une ligne `[TP1_DONE / FREE RIDE]`, et distingue la Poudre Sèche immédiate ({cd.get('total_dry_powder', 0):,.2f} €) du Flux projeté fin de mois ({sal_data['net_free_cash_flow_month']:,.2f} €).
+   - Respecte le cloisonnement des 4 poches Actions (Poche Spéculative plafonnée à 6 % max, profits recyclés vers le Cœur ETF MT/LT), les statuts qualitatifs `MT_CORE_ETF` ci-dessus, et ne recommande JAMAIS de vendre 50% sur une ligne `[TP1_DONE / FREE RIDE]` (les ajustements tactiques SL/TP1/entrées des lignes Play relèvent du Cockpit Actions). Distingue la Poudre Sèche immédiate ({cd.get('total_dry_powder', 0):,.2f} €) du Flux projeté fin de mois ({sal_data['net_free_cash_flow_month']:,.2f} €).
    - PRINCIPE DE SUBSIDIARITÉ CRYPTO (STRICT) : Ne génère JAMAIS de ticket d'achat ou de vente sur un actif crypto spécifique (BTC, ETH, altcoins) et ne propose JAMAIS de dépenser les stablecoins internes OKX/Kraken (qui relèvent exclusivement du Cockpit Crypto SSOT et de sa réserve cash dynamique). Si la poche Crypto globale est sous-pondérée (< cible 8 %), tu peux uniquement suggérer un virement fiat externe vers la poche Crypto en renvoyant l'allocation interne (Majeures vs CORE vs Spéculatif) au Cockpit Crypto.
    - Si une opportunité nette se dégage, produis impérativement le ticket d'arbitrage normé dans un bloc <pre> stylisé.
 4. **📅 Agenda Financier & Catalyseurs Clés** :

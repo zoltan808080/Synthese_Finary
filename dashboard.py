@@ -2499,6 +2499,13 @@ elif active_view == "🤖 Assistant IA Pro":
                 core_majors_str = get_formatted_core_and_majors_breakdown(all_balances, eur_usd_rate, open_pos=open_pos)
                 system_rules = get_system_prompt("advisor_speculative")
 
+                # Calcul SSOT v4.3.1 du Budget Réellement Déployable
+                _fng_v = fng_data.get("value", 50) if isinstance(fng_data, dict) else 50
+                _target_cash_pct = 9.0 if _fng_v < 25 else (13.0 if _fng_v < 60 else 19.0)
+                _reserve_cash_dyn = cats["total_crypto"] * (_target_cash_pct / 100.0)
+                _marge_10_pct = max(0.0, (cats["total_crypto"] * 0.10) - cats["speculative"])
+                _deployable_eur = max(0.0, min(_marge_10_pct, total_liquidites_dispo - _reserve_cash_dyn))
+
                 preset_prompt = (
                     "Analyse la pertinence spéculative globale de mon portefeuille"
                     " face aux opportunités actuelles du marché et à la performance du BTC."
@@ -2514,8 +2521,10 @@ VENTILATION GLOBALE DU PORTEFEUILLE (VALEURS MARCHANDE TEMPS RÉEL) :
 - Poche Core : {cats['core']:,.2f} € ({cats['core_pct']:.1f}%) [Cible : 22%]
 - Spéculatif (Swing 1–30j BDD) : {cats['speculative']:,.2f} € ({cats['speculative_pct']:.1f}%) [Cible : 10% / Max : 12%]
 - Solde Fiat Réel sur Exchanges (EUR/USD) : {fiat_real_eur:,.2f} €
-- Solde Stablecoins sur Exchanges (USDT/USDC) : {stables_real_eur:,.2f} €
+- Solde Stablecoins sur Exchanges (USDT/USDC/DAI/FDUSD) : {stables_real_eur:,.2f} €
 - TOTAL LIQUIDITÉS MOBILISABLES : {total_liquidites_dispo:,.2f} €
+- Réserve Cash Dynamique (F&G={_fng_v} ➔ cible {_target_cash_pct:.0f}%) : {_reserve_cash_dyn:,.2f} €
+- BUDGET RÉELLEMENT DÉPLOYABLE IMMÉDIATEMENT (v4.3.1) : {_deployable_eur:,.2f} € (min(marge avant 10%={_marge_10_pct:,.2f} €, excédent cash={total_liquidites_dispo - _reserve_cash_dyn:,.2f} €))
 
 ACTIFS DÉTENUS EN POCHE CORE ET MAJEURES (FILTRE ANTI-DOUBLON IMPÉRATIF) :
 {core_majors_str}

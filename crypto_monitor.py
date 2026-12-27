@@ -584,11 +584,11 @@ def monitor_positions():
                 update_alert_status(rec_id, "SL_ALERTED")
                 logging.info(f"🚨 Alerte SL envoyée pour {symbol}")
 
-            # 4. Protection High-Water Mark en phase Free Ride (repli >= 25% depuis un pic >= +120%)
+            # 4. Protection High-Water Mark en phase Free Ride (v4.3.1 Swing : pic >= +25% puis repli >= 12%)
             elif (
                 step == "TP1_DONE"
-                and new_hwm >= (price_entry * 2.20)
-                and current_price <= (new_hwm * 0.75)
+                and new_hwm >= (price_entry * 1.25)
+                and current_price <= (new_hwm * 0.88)
                 and alert_status not in ["HWM_DRAWDOWN_ALERTED", "SL_ALERTED"]
             ):
                 dd_from_peak = ((current_price - new_hwm) / new_hwm) * 100.0
@@ -598,7 +598,7 @@ def monitor_positions():
                     sl_price, hours_open=hours_open, step=step,
                 )
                 msg = (
-                    "📉 *VIGIE MOONBAG : REPLI DEPUIS SOMMET (HWM)*\n\n"
+                    "📉 *VIGIE SWING FREE RIDE : REPLI DEPUIS SOMMET (HWM)*\n\n"
                     f"Le reliquat Free Ride *{symbol}* ({exchange}) rend du terrain depuis son plus haut :\n"
                     f"• Sommet atteint : {new_hwm:.4f} € | Actuel : *{current_price:.4f} €* ({dd_from_peak:+.1f}%)\n"
                     f"• PnL global vs entrée : *{pnl_pct:+.2f}%*\n\n"
@@ -607,6 +607,30 @@ def monitor_positions():
                 send_alert_telegram(msg, rec_id)
                 update_alert_status(rec_id, "HWM_DRAWDOWN_ALERTED")
                 logging.info(f"📉 Alerte HWM Drawdown envoyée pour {symbol}")
+
+            # 4b. Discipline Time-Stop Swing 1-30j (v4.3.1 : >= 21 jours en ENTRY sans TP1)
+            elif (
+                step == "ENTRY"
+                and hours_open is not None
+                and hours_open >= (21 * 24.0)
+                and alert_status not in ["TIMESTOP_ALERTED", "SL_ALERTED"]
+            ):
+                days_open_int = int(hours_open // 24)
+                ai_advice = get_flash_ai_advice(
+                    symbol, exchange, price_entry, current_price, pnl_pct, alpha_vs_btc_pct,
+                    f"TIME-STOP SWING ATTEINT ({days_open_int} JOURS EN ENTRY SANS TP1)",
+                    sl_price, hours_open=hours_open, step=step,
+                )
+                msg = (
+                    f"⏳ *ALERTE TIME-STOP SWING ({days_open_int} JOURS — SSOT v4.3.1)*\n\n"
+                    f"La position *{symbol}* ({exchange}) est ouverte depuis *{days_open_int} jours* sans avoir atteint TP1 :\n"
+                    f"• Entrée : {price_entry:.4f} € | Actuel : *{current_price:.4f} €* ({pnl_pct:+.2f}%)\n"
+                    f"• Alpha vs BTC : {alpha_vs_btc_pct:+.2f}%\n\n"
+                    f"🤖 *CONSEIL TACTIQUE IA* :\n{ai_advice}"
+                )
+                send_alert_telegram(msg, rec_id)
+                update_alert_status(rec_id, "TIMESTOP_ALERTED")
+                logging.info(f"⏳ Alerte Time-Stop ({days_open_int}j) envoyée pour {symbol}")
 
             # 5. Alerte Décrochage d'Alpha vs BTC (après grâce de 24h et seuil <= -12.0%)
             elif (

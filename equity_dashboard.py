@@ -1270,6 +1270,12 @@ elif _eq_selected == _EQ_NAV_LABELS[4]:
             tp1_val = (db_r[8] or 0.0) if db_r else 0.0
             tp2_val = (db_r[9] or 0.0) if db_r else 0.0
             days_open = compute_holding_days(db_r[15]) if db_r else 0
+            cw8_e_val = float(db_r[13] or 0.0) if (db_r and len(db_r) > 13) else 0.0
+            if cw8_e_val > 0 and cw8_live_price > 0:
+                cw8_cumul_pct = ((cw8_live_price - cw8_e_val) / cw8_e_val) * 100.0
+                alpha_cw8_real = round(x["pnl_pct"] - cw8_cumul_pct, 2)
+            else:
+                alpha_cw8_real = x["alpha_vs_cw8"]
             is_free_ride = (step_val in ["TP1_DONE", "TP2_DONE"]) or (sl_val >= (x["pru_eur"] or 999999))
             spec_summary_items.append({
                 "Action": x["name"],
@@ -1279,7 +1285,7 @@ elif _eq_selected == _EQ_NAV_LABELS[4]:
                 "PRU": x["pru_eur"],
                 "Valeur_EUR": x["value_eur"],
                 "PnL_Pct": x["pnl_pct"],
-                "Alpha_vs_CW8_Pct": x["alpha_vs_cw8"],
+                "Alpha_vs_CW8_Pct": alpha_cw8_real,
                 "RSI_1D": x["rsi_1d"],
                 "Jours_Detention": days_open,
                 "Etape_Suivi_BDD": (
@@ -1326,13 +1332,16 @@ elif _eq_selected == _EQ_NAV_LABELS[4]:
         except Exception:
             pass
 
+    _marge_cap_6 = max(0.0, (total_equity_portfolio * 0.06) - val_ct_speculative)
+    _budget_play_deployable = max(0.0, min(_marge_cap_6, poudre_seche_bourse))
+
     common_wealth_header = f"""
 DONNÉES PATRIMONIALES & MACRO EN TEMPS RÉEL :
 - Boussole Macro Bourse : Régime {macro_compass['regime']} ({macro_compass['macro_stars']}/5 ⭐) | VIX : {macro_compass['vix']} | Taux 10Y US : {macro_compass['us_10y_yield']}% | MSCI World (CW8.PA) : {cw8_live_price} € ({cw8_24h_pct:+.2f}% 24h, {macro_compass.get('cw8_dist_sma200_pct', 0.0):+.1f}% vs SMA200)
 - Ventilation des 4 Poches Actions & Cash Bourse ({total_equity_portfolio:,.2f} €) :
   1. Socle Salarial & Retraite (LT_SALARIAL) : {val_lt_salarial:,.2f} € ({pct_lt:.1f}%)
   2. Cœur Indiciel & Fonds (MT_CORE_ETF) : {val_mt_core:,.2f} € ({pct_mt:.1f}%)
-  3. Poche Spéculative 'Actions Chocs' Swing 1–30j (CT_SPECULATIVE) : {val_ct_speculative:,.2f} € ({pct_ct:.1f}%) [Cap Strict ≤ 6%]
+  3. Poche Spéculative 'Actions Chocs' Swing 1–30j (CT_SPECULATIVE) : {val_ct_speculative:,.2f} € ({pct_ct:.1f}%) [Cap Strict ≤ 6% | Budget Play Déployable Immédiatement : {_budget_play_deployable:,.2f} €]
   4. Poudre Sèche Bourse Immédiatement Disponible : {poudre_seche_bourse:,.2f} € (Espèces Courtage : {brokerage_cash:,.2f} € | Surplus Livret A > {buffer_livret:,.0f} € : {arbitrable_savings:,.2f} €)
 - Matelas de Sécurité Sanctuarisé (Livret A LCL) : {buffer_livret:,.2f} € (Intouchable)
 - Capacité d'Épargne & Flux Mensuel Projeté (Fin de Mois — après encaissement salaire/prime/loyer, non encore sur compte courant en début de mois) :
