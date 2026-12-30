@@ -305,7 +305,7 @@ def get_dynamic_equity_candidates(top_spec=8, top_core=8, force_refresh=False, f
     for t, label in spec_pool.items():
         m = metrics.get(t, {})
         price = m.get("price", 0.0)
-        if price <= 0:
+        if price <= 0 or m.get("fx_error"):
             continue
         rsi_1d = m.get("rsi_1d", 50.0)
         rsi_4h = m.get("rsi_4h", 50.0)
@@ -329,6 +329,10 @@ def get_dynamic_equity_candidates(top_spec=8, top_core=8, force_refresh=False, f
             "region": "EU" if is_eu else "US",
             "name": label,
             "price": price,
+            "price_eur": price,
+            "price_native": round(float(m.get("price_native", price)), 4),
+            "native_currency": str(m.get("native_currency", "EUR")),
+            "fx_rate_eur": m.get("fx_rate_eur", 1.0),
             "change_24h_pct": chg_24h,
             "alpha_vs_cw8": alpha_cw8,
             "rsi_4h": rsi_4h,
@@ -357,7 +361,7 @@ def get_dynamic_equity_candidates(top_spec=8, top_core=8, force_refresh=False, f
     for t, label in core_pool.items():
         m = metrics.get(t, {})
         price = m.get("price", 0.0)
-        if price <= 0:
+        if price <= 0 or m.get("fx_error"):
             continue
         rsi_1d = m.get("rsi_1d", 50.0)
         dist_sma200 = m.get("dist_sma200_pct", 0.0)
@@ -377,6 +381,10 @@ def get_dynamic_equity_candidates(top_spec=8, top_core=8, force_refresh=False, f
             "ticker": t,
             "name": label,
             "price": price,
+            "price_eur": price,
+            "price_native": round(float(m.get("price_native", price)), 4),
+            "native_currency": str(m.get("native_currency", "EUR")),
+            "fx_rate_eur": m.get("fx_rate_eur", 1.0),
             "change_24h_pct": chg_24h,
             "rsi_1d": rsi_1d,
             "dist_sma200_pct": dist_sma200,
