@@ -2744,28 +2744,15 @@ POSITIONS SPÉCULATIVES ACTIVES EN BDD :
             preset_context = None
 
     if st.session_state.get("cr_web_prompt_body"):
-        _cwp_body = st.session_state["cr_web_prompt_body"]
-        _cwp_title = st.session_state.get("cr_web_prompt_title", "Prompt Gemini Web")
-        _cwp_tok = int(len(_cwp_body) / 3.8)
-        st.info(
-            f"📋 **Prompt prêt pour Gemini Web (Google AI Pro — 0 $ API) : {_cwp_title}** "
-            f"(~{_cwp_tok:,} tokens) — Cliquez sur l'icône **Copier** en haut à droite du bloc ci-dessous."
+        from prompt_transfer import render_prompt_transfer_panel
+        render_prompt_transfer_panel(
+            st_mod=st,
+            prompt_title=st.session_state.get("cr_web_prompt_title", "Prompt Gemini Web"),
+            full_prompt=st.session_state["cr_web_prompt_body"],
+            cockpit_kind="Crypto",
+            session_body_key="cr_web_prompt_body",
+            key_prefix="cr_wp",
         )
-        cwb1, cwb2 = st.columns([1, 1])
-        with cwb1:
-            st.download_button(
-                "💾 Télécharger le prompt (.md)",
-                data=_cwp_body,
-                file_name="prompt_crypto_gemini_web.md",
-                mime="text/markdown",
-                use_container_width=True,
-                key="dl_cr_web_prompt",
-            )
-        with cwb2:
-            if st.button("❌ Fermer l'aperçu du prompt", use_container_width=True, key="close_cr_wp"):
-                del st.session_state["cr_web_prompt_body"]
-                st.rerun()
-        st.code(_cwp_body, language="markdown")
         with st.expander("📥 Optionnel : Coller le JSON de retour Gemini Web (`core_proposals`) pour mise à jour BDD"):
             _pasted_cr_json = st.text_area(
                 "Collez ici la réponse ou le bloc JSON généré par Gemini Web :",

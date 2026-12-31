@@ -1513,24 +1513,15 @@ DONNÉES PATRIMONIALES & MACRO EN TEMPS RÉEL :
             st.session_state["eq_web_prompt_body"] = f"{sys_p}\n\n{common_wealth_header}\n\nDÉTAIL POCHE CŒUR MT/LT :\n{core_summary_json}\n\n---\n### 🎯 CONSIGNE D'ANALYSE :\n{_q3}"
 
     if st.session_state.get("eq_web_prompt_body"):
-        _wp_body = st.session_state["eq_web_prompt_body"]
-        _wp_title = st.session_state.get("eq_web_prompt_title", "Prompt Gemini Web")
-        _est_tok = int(len(_wp_body) / 3.8)
-        st.info(f"📋 **Prompt prêt pour Gemini Web (Google AI Pro — 0 $ API) : {_wp_title}** (~{_est_tok:,} tokens) — Cliquez sur l'icône **Copier** en haut à droite du bloc ci-dessous.")
-        wb1, wb2 = st.columns([1, 1])
-        with wb1:
-            st.download_button(
-                "💾 Télécharger le prompt (.md)",
-                data=_wp_body,
-                file_name="prompt_equity_gemini_web.md",
-                mime="text/markdown",
-                use_container_width=True,
-            )
-        with wb2:
-            if st.button("❌ Fermer l'aperçu du prompt", use_container_width=True, key="close_eq_wp"):
-                del st.session_state["eq_web_prompt_body"]
-                st.rerun()
-        st.code(_wp_body, language="markdown")
+        from prompt_transfer import render_prompt_transfer_panel
+        render_prompt_transfer_panel(
+            st_mod=st,
+            prompt_title=st.session_state.get("eq_web_prompt_title", "Prompt Gemini Web"),
+            full_prompt=st.session_state["eq_web_prompt_body"],
+            cockpit_kind="Actions",
+            session_body_key="eq_web_prompt_body",
+            key_prefix="eq_wp",
+        )
         with st.expander("📥 Optionnel : Coller le JSON de retour Gemini Web (`equity_proposals`) pour mise à jour BDD"):
             _pasted_eq_json = st.text_area("Collez ici la réponse ou le bloc JSON généré par Gemini Web :", height=120, key="ta_paste_eq_json")
             if st.button("✨ Appliquer les qualifications en BDD", key="btn_apply_pasted_eq"):

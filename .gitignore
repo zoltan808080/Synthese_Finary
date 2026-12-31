@@ -1,5 +1,7 @@
 # Secrets & environnement
 .env
+*service_account*.json
+config/gdrive_service_account.json
 venv/
 __pycache__/
 *.py[cod]
