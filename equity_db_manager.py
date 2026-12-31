@@ -112,6 +112,17 @@ def init_equity_db():
         )
     """)
 
+    # 6. Surcharges manuelles d'exposition géographique (Look-Through & Exclusions Or/Crypto)
+    c.execute("""
+        CREATE TABLE IF NOT EXISTS asset_geo_allocation (
+            asset_key TEXT PRIMARY KEY,
+            is_non_geo INTEGER DEFAULT 0,
+            non_geo_reason TEXT DEFAULT '',
+            weights_json TEXT DEFAULT '{}',
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+
     conn.commit()
     conn.close()
 
@@ -305,6 +316,62 @@ def update_core_etf_metadata(asset_key, thesis_status="ACTIVE", notes=""):
     """, (asset_key, thesis_status, notes))
     conn.commit()
     conn.close()
+
+
+def get_all_geo_allocations():
+    """Récupère les surcharges manuelles géographiques stockées dans equity_wealth.db."""
+    conn = get_connection()
+    try:
+        c = conn.cursor()
+        c.execute("SELECT asset_key, is_non_geo, non_geo_reason, weights_json FROM asset_geo_allocation")
+        rows = c.fetchall()
+    except sqlite3.OperationalError:
+        return {}
+    finally:
+        conn.close()
+
+    res = {}
+    for asset_key, is_non_geo, reason, w_json in rows:
+        try:
+            weights = json.loads(w_json) if w_json else {}
+        except Exception:
+            weights = {}
+        res[asset_key] = {
+            "is_non_geo": bool(is_non_geo),
+            "non_geo_reason": reason or "",
+            "weights": weights,
+        }
+    return res
+
+
+def upsert_geo_allocation(asset_key, is_non_geo=False, non_geo_reason="", weights=None):
+    """Enregistre ou met à jour une surcharge géographique manuelle pour un actif."""
+    conn = get_connection()
+    try:
+        c = conn.cursor()
+        c.execute("""
+            INSERT INTO asset_geo_allocation (asset_key, is_non_geo, non_geo_reason, weights_json, updated_at)
+            VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
+            ON CONFLICT(asset_key) DO UPDATE SET
+                is_non_geo = excluded.is_non_geo,
+                non_geo_reason = excluded.non_geo_reason,
+                weights_json = excluded.weights_json,
+                updated_at = CURRENT_TIMESTAMP
+        """, (asset_key, 1 if is_non_geo else 0, non_geo_reason or "", json.dumps(weights or {}, ensure_ascii=False)))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def delete_geo_allocation(asset_key):
+    """Supprime une surcharge géographique manuelle (retour à la détection automatique)."""
+    conn = get_connection()
+    try:
+        c = conn.cursor()
+        c.execute("DELETE FROM asset_geo_allocation WHERE asset_key = ?", (asset_key,))
+        conn.commit()
+    finally:
+        conn.close()
 
 
 if __name__ == "__main__":

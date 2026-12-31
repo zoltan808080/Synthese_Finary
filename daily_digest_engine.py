@@ -553,6 +553,7 @@ def compute_equity_4_pockets_breakdown(invest_data, cash_details):
     val_mt = 0.0
     val_ct = 0.0
     spec_lines = []
+    geo_lines = []
     spec_db_map = {(r[1], r[3]): r for r in open_spec_rows}
 
     res_inv = invest_data.get("result", invest_data) if isinstance(invest_data, dict) else {}
@@ -571,10 +572,12 @@ def compute_equity_4_pockets_breakdown(invest_data, cash_details):
 
             asset_key = f"{isin}_{acc_name}" if isin and isin != "N/A" else f"{name}_{acc_name}"
             meta = class_map.get(asset_key)
+            yahoo_tkr = ""
             if meta:
                 if meta.get("is_excluded"):
                     continue
                 bucket = meta.get("bucket", "MT_CORE_ETF")
+                yahoo_tkr = str(meta.get("yahoo_ticker") or "")
             else:
                 upper_ctx = f"{acc_name} {name}".upper()
                 if any(k in upper_ctx for k in salarial_kw):
@@ -583,6 +586,17 @@ def compute_equity_4_pockets_breakdown(invest_data, cash_details):
                     bucket = "MT_CORE_ETF"
                 else:
                     bucket = "CT_SPECULATIVE"
+
+            if name.strip().upper() not in ("CASH", "ESPÈCES", "ESPECES"):
+                geo_lines.append({
+                    "asset_key": asset_key,
+                    "name": name,
+                    "account": acc_name,
+                    "isin": isin if isin != "N/A" else "",
+                    "yahoo_ticker": yahoo_tkr,
+                    "bucket": bucket,
+                    "value_eur": val,
+                })
 
             if bucket == "LT_SALARIAL":
                 val_lt += val
@@ -627,6 +641,20 @@ def compute_equity_4_pockets_breakdown(invest_data, cash_details):
         except Exception as e:
             logging.warning(f"⚠️ Erreur Boussole Macro Bourse : {e}")
 
+    geo_breakdown = None
+    try:
+        from equity_geo_engine import compute_portfolio_geo_breakdown
+        custom_geo_map = {}
+        if EQUITY_DB_AVAILABLE:
+            try:
+                from equity_db_manager import get_all_geo_allocations
+                custom_geo_map = get_all_geo_allocations()
+            except Exception:
+                pass
+        geo_breakdown = compute_portfolio_geo_breakdown(geo_lines, custom_geo_map=custom_geo_map)
+    except Exception as e:
+        logging.warning(f"⚠️ Erreur calcul exposition géographique : {e}")
+
     return {
         "total_equity_scope": round(total_eq, 2),
         "lt_salarial": {"val": round(val_lt, 2), "pct": round(pct_lt, 1)},
@@ -636,6 +664,7 @@ def compute_equity_4_pockets_breakdown(invest_data, cash_details):
         "open_spec_count": open_spec_count,
         "spec_lines_preview": spec_lines[:6],
         "macro_compass": macro_eq,
+        "geo_breakdown": geo_breakdown,
     }
 
 
@@ -1812,6 +1841,59 @@ def render_compact_macro_strip_html(eq_pockets: dict) -> str:
     """
 
 
+def render_geo_breakdown_card_html(geo_res: dict) -> str:
+    """Rend la carte HTML d'Exposition Géographique par Transparence (Édition Mensuelle)."""
+    if not geo_res or geo_res.get("total_geo_eur", 0.0) <= 0:
+        return ""
+    regs = geo_res.get("regions", {})
+    rows_html = []
+    for k in ("US_NA", "FRANCE", "EUROPE_EX_FR", "JAPAN", "APAC_EM", "OTHER"):
+        r = regs.get(k)
+        if not r:
+            continue
+        pct = r["pct"]
+        bar_w = max(2, min(100, int(round(pct))))
+        d_acwi = r["delta_vs_acwi"]
+        d_col = "#059669" if abs(d_acwi) <= 5.0 else ("#d97706" if d_acwi > 5.0 else "#2563eb")
+        rows_html.append(f"""
+        <tr>
+            <td style="padding: 5px 10px; font-size: 11px; color: #334155; width: 38%;">{r['label']}</td>
+            <td style="padding: 5px 6px; width: 32%;">
+                <div style="background-color: #f1f5f9; border-radius: 4px; height: 8px; width: 100%;">
+                    <div style="background-color: {r['color']}; border-radius: 4px; height: 8px; width: {bar_w}%;"></div>
+                </div>
+            </td>
+            <td style="padding: 5px 10px; font-size: 11px; text-align: right; color: #0f172a; font-weight: 700; width: 30%;">
+                {pct:.1f}% <span style="font-size:10px;font-weight:600;color:{d_col};">({d_acwi:+.1f} vs ACWI)</span>
+            </td>
+        </tr>
+        """)
+
+    non_geo = geo_res.get("total_non_geo_eur", 0.0)
+    non_geo_note = (
+        f" • Actifs hors périmètre géo (Or, Crypto ETP…) : <b>{non_geo:,.0f} €</b>"
+        if non_geo > 0 else ""
+    )
+
+    return f"""
+    <table role="presentation" width="100%" border="0" cellpadding="0" cellspacing="0" style="background-color: #ffffff; border: 1px solid #e2e8f0; border-radius: 10px; margin-bottom: 16px; overflow: hidden;">
+        <tr>
+            <td colspan="3" style="padding: 12px 16px; border-bottom: 1px solid #f1f5f9; background: linear-gradient(135deg, #f8fafc 0%, #f1f5f9 100%);">
+                <div style="font-size: 12px; font-weight: 700; text-transform: uppercase; color: #1e293b; letter-spacing: 0.5px;">
+                    🌍 Exposition Géographique (Look-Through • Base {geo_res['total_geo_eur']:,.0f} €)
+                </div>
+            </td>
+        </tr>
+        {''.join(rows_html)}
+        <tr>
+            <td colspan="3" style="padding: 8px 14px; background-color: #f8fafc; border-top: 1px dashed #e2e8f0; font-size: 10px; color: #64748b;">
+                Benchmark de référence : MSCI ACWI (64% US • 3% FR • 12% EU ex-FR • 5.5% JP • 12.5% Ém.){non_geo_note}
+            </td>
+        </tr>
+    </table>
+    """
+
+
 def build_responsive_email_wrapper(title, total_today, kpi_data, benchmarks, equity_alerts, div_metrics, re_data, sal_data, eq_pockets, ai_body_html, used_model, period_type="daily", horizon_key="24h", closed_summary=None):
     date_str = datetime.date.today().strftime("%d/%m/%Y")
     alloc = compute_asset_allocation(kpi_data)
@@ -1826,10 +1908,11 @@ def build_responsive_email_wrapper(title, total_today, kpi_data, benchmarks, equ
 
     show_all_daily = os.getenv("DIGEST_SHOW_ALL_CARDS_DAILY", "false").lower() == "true"
 
-    # Densité adaptative par cadence : Daily = brief 60s ; Weekly = +4 Poches & Clôtures ; Monthly = +360° Immo/Salaire/Rente
+    # Densité adaptative par cadence : Daily = brief 60s ; Weekly = +4 Poches & Clôtures ; Monthly = +360° Immo/Salaire/Rente/Géo
     thermometer_html = render_allocation_thermometer_html(alloc)
     benchmark_table_html = render_benchmark_alpha_table_html(kpi_data, benchmarks, horizon_key)
     closed_trades_html = render_closed_trades_card_html(closed_summary) if period_type in ("weekly", "monthly") else ""
+    geo_card_html = render_geo_breakdown_card_html(eq_pockets.get("geo_breakdown")) if period_type == "monthly" else ""
 
     if period_type == "daily" and not show_all_daily:
         immo_360_html = ""
@@ -1952,6 +2035,7 @@ def build_responsive_email_wrapper(title, total_today, kpi_data, benchmarks, equ
                                 {immo_360_html}
                                 {thermometer_html}
                                 {equity_pockets_html}
+                                {geo_card_html}
                                 {closed_trades_html}
                                 {salary_cashflow_html}
                                 {passive_income_html}
@@ -2067,6 +2151,14 @@ def generate_enhanced_analysis_html(kpi_data, movers_data, top_positions, benchm
         closed_summary = collect_closed_trades_summary(lb_days)
         closed_summary_block = closed_summary["prompt_block"]
 
+    geo_prompt_line = ""
+    if eq_pockets.get("geo_breakdown"):
+        try:
+            from equity_geo_engine import format_geo_prompt_summary
+            geo_prompt_line = f"\n  • Exposition Géographique Look-Through (hors Or/Crypto ETP) : {format_geo_prompt_summary(eq_pockets['geo_breakdown'], 'Actions Global')}"
+        except Exception:
+            pass
+
     nl = "\n"
     prompt = f"""{advisory_doctrine}
 
@@ -2092,7 +2184,7 @@ def generate_enhanced_analysis_html(kpi_data, movers_data, top_positions, benchm
   • 1. Socle Salarial & Retraite (LT_SALARIAL) : {eq_pockets['lt_salarial']['val']:,.2f} € ({eq_pockets['lt_salarial']['pct']:.1f}%) [Intouchable]
   • 2. Cœur Indiciel & Fonds (MT_CORE_ETF) : {eq_pockets['mt_core_etf']['val']:,.2f} € ({eq_pockets['mt_core_etf']['pct']:.1f}%) — Thèses BDD : {core_etf_meta_str}
   • 3. Poche Spéculative 'Actions Chocs' (CT_SPECULATIVE) : {eq_pockets['ct_speculative']['val']:,.2f} € ({eq_pockets['ct_speculative']['pct']:.1f}% vs cap strict ≤ 6.0%) — Lignes : {spec_detail_str}
-  • 4. Poudre Sèche Bourse : {eq_pockets['cash_bourse']['val']:,.2f} € ({eq_pockets['cash_bourse']['pct']:.1f}%)
+  • 4. Poudre Sèche Bourse : {eq_pockets['cash_bourse']['val']:,.2f} € ({eq_pockets['cash_bourse']['pct']:.1f}%){geo_prompt_line}
 - Gouvernance Interne des 4 Poches Crypto (SSOT Cockpit Crypto — LECTURE SEULE POUR COHÉRENCE) :
   • {crypto_4p_block}
 - Flux Financiers Globaux (Activité + Passif) :

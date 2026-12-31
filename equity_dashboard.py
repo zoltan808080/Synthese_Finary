@@ -82,6 +82,16 @@ from equity_db_manager import (
     get_closed_equity_history,
     get_all_core_etf_metadata,
     update_core_etf_metadata,
+    get_all_geo_allocations,
+    upsert_geo_allocation,
+    delete_geo_allocation,
+)
+from equity_geo_engine import (
+    GEO_REGIONS,
+    GEO_REGION_KEYS,
+    compute_portfolio_geo_breakdown,
+    format_geo_prompt_summary,
+    resolve_asset_geo,
 )
 from equity_market_engine import (
     get_equity_macro_compass,
@@ -270,6 +280,11 @@ def get_cached_open_speculative_equities():
 @st.cache_data(ttl=60, max_entries=4, show_spinner=False)
 def get_cached_all_classifications():
     return get_all_classifications()
+
+
+@st.cache_data(ttl=60, max_entries=4, show_spinner=False)
+def get_cached_geo_allocations():
+    return get_all_geo_allocations()
 
 
 @st.cache_data(ttl=900, max_entries=4, show_spinner=False)
@@ -686,6 +701,107 @@ if _eq_selected == _EQ_NAV_LABELS[0]:
             fig_ct.update_traces(textposition="inside", textinfo="percent+label")
             fig_ct.update_layout(margin=dict(t=35, b=10, l=10, r=10), showlegend=False, height=260)
             st.plotly_chart(fig_ct, use_container_width=True)
+
+    # --- SECTION EXPOSITION GÉOGRAPHIQUE PAR TRANSPARENCE (LOOK-THROUGH) ---
+    st.markdown("---")
+    st.subheader("🌍 Exposition Géographique par Transparence (Look-Through)")
+    geo_scope_map = {
+        "Portefeuille Actions Global (LT + MT + CT)": None,
+        "Hors Épargne Salariale (Cœur MT + Play CT)": ["MT_CORE_ETF", "CT_SPECULATIVE"],
+        "Cœur Indiciel & Fonds uniquement (MT)": ["MT_CORE_ETF"],
+        "Poche Spéculative uniquement (CT)": ["CT_SPECULATIVE"],
+    }
+    sel_geo_scope = st.radio(
+        "Périmètre d'analyse géographique",
+        options=list(geo_scope_map.keys()),
+        horizontal=True,
+        key="eq_geo_scope_radio",
+    )
+    custom_geo_map = get_cached_geo_allocations()
+    geo_res = compute_portfolio_geo_breakdown(
+        enriched_all_lines,
+        custom_geo_map=custom_geo_map,
+        buckets_filter=geo_scope_map[sel_geo_scope],
+    )
+
+    if geo_res["total_geo_eur"] > 0:
+        regs = geo_res["regions"]
+        top_reg = max(regs.values(), key=lambda r: r["pct"])
+        fr_eu_pct = regs["FRANCE"]["pct"] + regs["EUROPE_EX_FR"]["pct"]
+        fr_eu_acwi = regs["FRANCE"]["acwi_pct"] + regs["EUROPE_EX_FR"]["acwi_pct"]
+        fr_eu_delta = round(fr_eu_pct - fr_eu_acwi, 1)
+
+        gk1, gk2, gk3, gk4 = st.columns(4)
+        gk1.metric("Base Localisée (100 % Géo)", f"{geo_res['total_geo_eur']:,.0f} €", delta=f"{len([l for l in geo_res['detailed_lines'] if l['status'] == 'Localisé'])} ligne(s)")
+        gk2.metric("Hors Périmètre Géo", f"{geo_res['total_non_geo_eur']:,.0f} €", delta="Or, Bitcoin ETP, Cash…", delta_color="off")
+        gk3.metric("Zone Dominante", top_reg["label"], delta=f"{top_reg['pct']:.1f}% ({top_reg['delta_vs_acwi']:+.1f} pts vs ACWI)")
+        gk4.metric("Exposition France + Europe", f"{fr_eu_pct:.1f} %", delta=f"FR {regs['FRANCE']['pct']:.1f}% | {fr_eu_delta:+.1f} pts vs ACWI", delta_color="off")
+
+        if geo_res["unclassified_lines"]:
+            st.warning(
+                f"⚠️ **{len(geo_res['unclassified_lines'])} ligne(s) non qualifiée(s)** ({geo_res['total_unclassified_eur']:,.0f} €) : "
+                + ", ".join(x["name"] for x in geo_res["unclassified_lines"][:5])
+                + " — *qualifiables dans l'onglet Administration.*"
+            )
+
+        g_c1, g_c2 = st.columns([1, 1.2])
+        with g_c1:
+            df_geo_pie = pd.DataFrame([
+                {"Zone": regs[k]["label"], "Valeur (€)": regs[k]["val_eur"], "Poids (%)": regs[k]["pct"], "Couleur": regs[k]["color"]}
+                for k in GEO_REGION_KEYS if regs[k]["val_eur"] > 0
+            ])
+            fig_geo_pie = px.pie(
+                df_geo_pie,
+                names="Zone",
+                values="Valeur (€)",
+                color="Zone",
+                color_discrete_map={r["Zone"]: r["Couleur"] for _, r in df_geo_pie.iterrows()},
+                hole=0.45,
+                title="Répartition Géographique Réelle (Hors Or/Crypto)",
+            )
+            fig_geo_pie.update_traces(textposition="inside", textinfo="percent+label")
+            fig_geo_pie.update_layout(margin=dict(t=40, b=10, l=10, r=10), showlegend=False, height=300)
+            st.plotly_chart(fig_geo_pie, use_container_width=True)
+
+        with g_c2:
+            df_geo_cmp = pd.DataFrame([
+                {"Zone": regs[k]["short"], "Portefeuille (%)": regs[k]["pct"], "MSCI ACWI (%)": regs[k]["acwi_pct"]}
+                for k in GEO_REGION_KEYS
+            ])
+            df_geo_melt = df_geo_cmp.melt(id_vars="Zone", var_name="Série", value_name="Poids (%)")
+            fig_geo_bar = px.bar(
+                df_geo_melt,
+                x="Zone",
+                y="Poids (%)",
+                color="Série",
+                barmode="group",
+                color_discrete_map={"Portefeuille (%)": "#2563eb", "MSCI ACWI (%)": "#94a3b8"},
+                title="Exposition Réelle vs Benchmark Mondial (MSCI ACWI)",
+                text_auto=".1f",
+            )
+            fig_geo_bar.update_layout(margin=dict(t=40, b=10, l=10, r=10), height=300, legend=dict(orientation="h", y=-0.2))
+            st.plotly_chart(fig_geo_bar, use_container_width=True)
+
+        ge1, ge2 = st.columns([1.4, 1])
+        with ge1:
+            with st.expander("📋 Détail Look-Through par ligne"):
+                df_det_geo = pd.DataFrame(geo_res["detailed_lines"])
+                if not df_det_geo.empty:
+                    df_det_geo = df_det_geo.rename(columns={
+                        "name": "Titre / Fonds", "account": "Compte", "bucket": "Poche",
+                        "value_eur": "Valeur (€)", "status": "Statut", "summary": "Ventilation appliquée", "source": "Source",
+                    })
+                    st.dataframe(df_det_geo, use_container_width=True, hide_index=True)
+        with ge2:
+            with st.expander(f"🪙 Actifs exclus du calcul géographique ({len(geo_res['excluded_assets'])})"):
+                if geo_res["excluded_assets"]:
+                    df_excl = pd.DataFrame(geo_res["excluded_assets"])[["name", "account", "value_eur", "reason"]]
+                    df_excl.columns = ["Actif", "Compte", "Valeur (€)", "Motif d'exclusion"]
+                    st.dataframe(df_excl, use_container_width=True, hide_index=True)
+                else:
+                    st.info("Aucun actif exclu sur ce périmètre.")
+    else:
+        st.info("Aucune ligne géographiquement localisable sur ce périmètre.")
 
 # ==============================================================================
 # ONGLET 2 : ZOOM POCHE SPÉCULATIVE ('ACTIONS CHOCS / PLAY')
@@ -1334,6 +1450,16 @@ elif _eq_selected == _EQ_NAV_LABELS[4]:
 
     _marge_cap_6 = max(0.0, (total_equity_portfolio * 0.06) - val_ct_speculative)
     _budget_play_deployable = max(0.0, min(_marge_cap_6, poudre_seche_bourse))
+    _custom_geo_ai = get_cached_geo_allocations()
+    _geo_global_ai = compute_portfolio_geo_breakdown(enriched_all_lines, custom_geo_map=_custom_geo_ai)
+    _geo_ex_sal_ai = compute_portfolio_geo_breakdown(
+        enriched_all_lines, custom_geo_map=_custom_geo_ai, buckets_filter=["MT_CORE_ETF", "CT_SPECULATIVE"]
+    )
+    _geo_summary_block = (
+        f"- Exposition Géographique par Transparence (Look-Through, hors Or/Crypto ETP/Cash) :\n"
+        f"  • {format_geo_prompt_summary(_geo_global_ai, 'Global (LT+MT+CT)')}\n"
+        f"  • {format_geo_prompt_summary(_geo_ex_sal_ai, 'Hors Salarial (MT+CT)')}"
+    )
 
     common_wealth_header = f"""
 DONNÉES PATRIMONIALES & MACRO EN TEMPS RÉEL :
@@ -1343,6 +1469,7 @@ DONNÉES PATRIMONIALES & MACRO EN TEMPS RÉEL :
   2. Cœur Indiciel & Fonds (MT_CORE_ETF) : {val_mt_core:,.2f} € ({pct_mt:.1f}%)
   3. Poche Spéculative 'Actions Chocs' Swing 1–30j (CT_SPECULATIVE) : {val_ct_speculative:,.2f} € ({pct_ct:.1f}%) [Cap Strict ≤ 6% | Budget Play Déployable Immédiatement : {_budget_play_deployable:,.2f} €]
   4. Poudre Sèche Bourse Immédiatement Disponible : {poudre_seche_bourse:,.2f} € (Espèces Courtage : {brokerage_cash:,.2f} € | Surplus Livret A > {buffer_livret:,.0f} € : {arbitrable_savings:,.2f} €)
+{_geo_summary_block}
 - Matelas de Sécurité Sanctuarisé (Livret A LCL) : {buffer_livret:,.2f} € (Intouchable)
 - Capacité d'Épargne & Flux Mensuel Projeté (Fin de Mois — après encaissement salaire/prime/loyer, non encore sur compte courant en début de mois) :
   • Salaire Net du Mois : {sal_data['current_month_salary']:,.2f} € {sal_data['detail_label']}
@@ -1572,6 +1699,70 @@ elif _eq_selected == _EQ_NAV_LABELS[5]:
             send_telegram_notify(f"🗂️ *MAPPING DES POCHES BOURSE MIS À JOUR VIA WEB*{reclass_note}")
             st.success("✅ Classification et tickers Yahoo mis à jour en base de données !")
             st.rerun()
+
+    st.markdown("---")
+    st.subheader("🌍 Mapping Géographique Personnalisé (Surcharges Look-Through)")
+    st.caption("Ajustez manuellement la répartition géographique d'un fonds (ex. PERCO / PEG / Mon Petit Placement) ou excluez un actif du calcul géographique (Or, Crypto ETP, Monétaire).")
+
+    _geo_admin_map = get_cached_geo_allocations()
+    _geo_line_opts = {
+        f"{x['name']} ({x['account']}) — {x['value_eur']:,.0f} €": x
+        for x in sorted(enriched_all_lines, key=lambda l: l["value_eur"], reverse=True)
+    }
+    if _geo_line_opts:
+        _sel_geo_lbl = st.selectbox("Ligne à configurer", options=list(_geo_line_opts.keys()), key="sel_geo_admin_line")
+        _sel_line = _geo_line_opts[_sel_geo_lbl]
+        _cur_geo = resolve_asset_geo(_sel_line, custom_geo_map=_geo_admin_map)
+        st.caption(f"Détection actuelle : **{_cur_geo['source']}**")
+
+        _is_ng = st.checkbox(
+            "🪙 Exclure cet actif du calcul géographique (Or, Crypto ETP, Cash, Matières premières…)",
+            value=bool(_cur_geo.get("is_non_geo")),
+            key=f"chk_ng_{_sel_line['asset_key']}",
+        )
+        _ng_reason = ""
+        _new_weights = {}
+        if _is_ng:
+            _ng_reason = st.text_input(
+                "Motif d'exclusion",
+                value=_cur_geo.get("non_geo_reason") or "Hors périmètre géographique",
+                key=f"txt_ng_{_sel_line['asset_key']}",
+            )
+        else:
+            _w_cols = st.columns(3)
+            _cur_w = _cur_geo.get("weights") or {}
+            for idx_r, reg in enumerate(GEO_REGIONS):
+                with _w_cols[idx_r % 3]:
+                    _new_weights[reg["key"]] = st.number_input(
+                        f"{reg['label']} (%)",
+                        min_value=0.0,
+                        max_value=100.0,
+                        value=float(_cur_w.get(reg["key"], 0.0)),
+                        step=1.0,
+                        key=f"geo_w_{_sel_line['asset_key']}_{reg['key']}",
+                    )
+            _w_sum = sum(_new_weights.values())
+            st.caption(f"Somme saisie : **{_w_sum:.1f} %** (normalisée automatiquement à 100 % lors du calcul).")
+
+        gb1, gb2 = st.columns(2)
+        with gb1:
+            if st.button("💾 Enregistrer la répartition géographique", type="primary", use_container_width=True, key="btn_save_geo_ov"):
+                upsert_geo_allocation(
+                    _sel_line["asset_key"],
+                    is_non_geo=_is_ng,
+                    non_geo_reason=_ng_reason,
+                    weights={} if _is_ng else _new_weights,
+                )
+                get_cached_geo_allocations.clear()
+                st.success(f"✅ Répartition géographique enregistrée pour {_sel_line['name']} !")
+                st.rerun()
+        with gb2:
+            if _sel_line["asset_key"] in _geo_admin_map:
+                if st.button("🔄 Réinitialiser (retour détection auto)", use_container_width=True, key="btn_del_geo_ov"):
+                    delete_geo_allocation(_sel_line["asset_key"])
+                    get_cached_geo_allocations.clear()
+                    st.success("🔄 Surcharge supprimée : retour à la détection automatique.")
+                    st.rerun()
 
     st.markdown("---")
     st.subheader("⚙️ Paramètres Financiers & Matelas de Sécurité (`.env`)")
