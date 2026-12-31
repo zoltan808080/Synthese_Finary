@@ -88,6 +88,10 @@ from gemini_manager import (
     load_gemini_config,
     save_gemini_config,
 )
+from ticket_parser import (
+    parse_crypto_ticket,
+    compute_sl_tp1_progress,
+)
 
 try:
     from macro_market_engine import (
@@ -648,9 +652,12 @@ def _ensure_crypto_db_initialized():
 
 _ensure_crypto_db_initialized()
 
-st.title("🚀 Cockpit Spéculatif & Swing 1–30j — Dashboard Analytics (v4.3.1)")
 st.markdown(
-    "*Suivi multi-exchange temps réel, Découverte Dynamique du Marché, Boussole Macro, Benchmark BTC (Alpha), Vigie CORE 35% & Thèses CORE 1-Click*"
+    f"<div style='display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;'>"
+    f"<h2 style='margin:0;'>🚀 Cockpit Crypto &amp; Swing 1–30j <span style='font-size:14px;color:#38bdf8;'>v4.3.1</span></h2>"
+    f"<span style='font-size:12px;color:#94a3b8;'>MAJ Live : {datetime.now().strftime('%d/%m/%Y %H:%M')} • OKX &amp; Kraken SSOT</span>"
+    f"</div>",
+    unsafe_allow_html=True,
 )
 st.markdown("---")
 
@@ -691,7 +698,7 @@ if "live_eur_usd_rate" not in st.session_state:
 default_eur_usd_rate = st.session_state["live_eur_usd_rate"]
 
 with st.sidebar:
-    st.header("⚙️ Paramètres du Cockpit")
+    st.header("🧭 Tour de Contrôle")
     currency_choice = st.selectbox(
         "Devise d'affichage principale", ["EUR (€)", "USD ($)"]
     )
@@ -704,10 +711,22 @@ with st.sidebar:
         format="%.4f",
     )
 
-    if st.button("⚡ Rafraîchir les données Live", type="primary"):
+    if st.button("⚡ Rafraîchir les données Live", type="primary", use_container_width=True):
         st.cache_data.clear()
         st.session_state["live_eur_usd_rate"] = get_live_eur_usd_rate()
         st.rerun()
+
+    st.markdown("##### 🔗 Accès Rapides")
+    _eq_url = os.getenv("COCKPIT_EQUITY_URL", "").strip()
+    _gem_cr_url = os.getenv("GEMINI_CRYPTO_CHAT_URL", "https://gemini.google.com/app").strip() or "https://gemini.google.com/app"
+    if _eq_url and hasattr(st, "link_button"):
+        st.link_button("🏛️ Ouvrir Cockpit Actions", _eq_url, use_container_width=True)
+    if hasattr(st, "link_button"):
+        st.link_button("✨ Gemini Crypto SSOT", _gem_cr_url, use_container_width=True)
+        st.link_button("📊 Ouvrir Finary", "https://app.finary.com", use_container_width=True)
+
+    st.markdown("---")
+    show_cr_guides = st.toggle("📖 Afficher les guides d'aide", value=False, key="cr_show_guides")
 
 if currency_choice.startswith("USD"):
     curr_symbol = "$"
@@ -718,21 +737,16 @@ else:
     curr_multiplier = 1.0
     curr_label = "EUR (€)"
 
-st.sidebar.markdown(
-    f"**Devise active :** {curr_label} | **Taux EUR/USD :** {eur_usd_rate:.4f}"
-)
-st.sidebar.markdown("---")
-st.sidebar.info(
-    "💡 Données en cache haute vitesse (1 min). Cliquez sur '⚡ Rafraîchir les"
-    " données Live' pour forcer une réinterrogation des APIs."
+st.sidebar.caption(
+    f"Devise : **{curr_label}** | EUR/USD : **{eur_usd_rate:.4f}** (cache 60s)"
 )
 
 _NAV_OPTIONS = [
-    "📊 Positions Actives (Live & BTC)",
-    "🔥 Microstructure & Dérivés",
-    "🔔 Centre d'Alertes",
-    "🤖 Assistant IA Pro",
-    "🛠️ Administration & Monitoring",
+    "📊 Vue Globale & Positions",
+    "🔭 Marché & Screener",
+    "🔔 Alertes & Réconciliation",
+    "🤖 Stratège IA",
+    "⚙️ Administration",
 ]
 if hasattr(st, "segmented_control"):
     active_view = st.segmented_control(
@@ -796,7 +810,7 @@ btc_live_eur = fetch_live_price("BTC", "KRAKEN") or fetch_live_price("BTC", "OKX
 # ==========================================
 # ONGLET 1 : POSITIONS ACTIVES (LIVE & TEMPS RÉEL)
 # ==========================================
-if active_view == "📊 Positions Actives (Live & BTC)":
+if active_view == "📊 Vue Globale & Positions":
     with st.expander("📖 Guide de lecture & Répartition du Portefeuille"):
         st.markdown("""
             Inventaire global et ventilation de votre capital en temps réel (Autonome & 100% direct exchanges) :
@@ -1277,6 +1291,14 @@ if active_view == "📊 Positions Actives (Live & BTC)":
                 axis=1,
             )
 
+            df_display["SL ↔ TP1"] = df_display.apply(
+                lambda r: compute_sl_tp1_progress(r["Prix Actuel"], r["Stop-Loss"], r["TP1"]),
+                axis=1,
+            )
+            df_display["Chart"] = df_display["Symbole"].apply(
+                lambda s: f"https://www.tradingview.com/chart/?symbol=OKX:{str(s).upper()}USDT"
+            )
+
             df_display["Risque SL"] = df_display.apply(
                 lambda r: (
                     -(r["Valeur Actuelle"] * (r["Marge SL"] / 100.0))
@@ -1388,7 +1410,21 @@ if active_view == "📊 Positions Actives (Live & BTC)":
                 "Risque SL": f"{{:+,.2f}} {curr_symbol}",
             })
 
-            st.dataframe(styler, width="stretch", hide_index=True)
+            st.dataframe(
+                styler,
+                width="stretch",
+                hide_index=True,
+                column_config={
+                    "SL ↔ TP1": st.column_config.ProgressColumn(
+                        "SL ↔ TP1",
+                        help="Position du cours live entre Stop-Loss (0%) et TP1 (100%)",
+                        min_value=0,
+                        max_value=100,
+                        format="%.0f%%",
+                    ),
+                    "Chart": st.column_config.LinkColumn("Chart", display_text="📈 TV"),
+                },
+            )
         else:
             st.markdown("### 📱 Cartes de suivi mobile temps réel")
             for row in enriched_positions:
@@ -1413,12 +1449,13 @@ if active_view == "📊 Positions Actives (Live & BTC)":
         st.markdown("---")
         st.subheader("⚡ Actions & Gestion Dynamique des Positions")
 
-        act_tab1, act_tab2, act_tab3, act_tab4, act_tab5 = st.tabs([
-            "🔒 Clôture de Position",
-            "🛡️ Passage en Break-Even (1-Click)",
-            "✏️ Édition & Raccourcis SL/TP",
-            "🤖 Mode Auto TP/SL (IA)",
-            "🔀 Consolidation de Doublons",
+        act_tab1, act_tab2, act_tab3, act_tab4, act_tab5, act_tab6 = st.tabs([
+            "🔒 Clôture",
+            "🛡️ Break-Even (1-Click)",
+            "✏️ Édition SL/TP",
+            "🤖 Auto TP/SL (IA)",
+            "🔀 Doublons",
+            "📋 Importer Ticket Gemini",
         ])
 
         with act_tab1:
@@ -1684,6 +1721,43 @@ if active_view == "📊 Positions Actives (Live & BTC)":
                     "✅ Aucun doublon de position actuellement dans le portefeuille."
                 )
 
+        with act_tab6:
+            st.caption("Collez un ticket d'ordre généré par votre Compétence Gemini Crypto (`stratege-crypto-ssot`) pour pré-remplir automatiquement l'ajout de position.")
+            raw_cr_tkt = st.text_area("Ticket d'ordre Gemini Crypto", height=140, key="ta_import_cr_tkt")
+            if st.button("🔍 Pré-remplir depuis le ticket", key="btn_parse_cr_tkt"):
+                st.session_state["parsed_cr_tkt"] = parse_crypto_ticket(raw_cr_tkt)
+            _cpt = st.session_state.get("parsed_cr_tkt", {})
+            if _cpt:
+                cc1, cc2, cc3 = st.columns(3)
+                _ci_sym = cc1.text_input("Symbole", value=_cpt.get("symbol", ""), key="imp_cr_sym")
+                _ci_exch = cc2.selectbox("Exchange", ["OKX", "KRAKEN"], index=1 if _cpt.get("exchange") == "KRAKEN" else 0, key="imp_cr_exch")
+                _ci_amt = cc3.number_input("Montant Investi (€)", min_value=0.0, value=float(_cpt.get("amount_eur", 160.0)), format="%.2f", key="imp_cr_amt")
+                cc4, cc5, cc6, cc7 = st.columns(4)
+                _ci_px = cc4.number_input("Prix Entrée (€)", min_value=0.0, value=float(_cpt.get("price_entry", 0.0)), format="%.6f", key="imp_cr_px")
+                _ci_tp1 = cc5.number_input("TP1 (€)", min_value=0.0, value=float(_cpt.get("tp1_price", 0.0)), format="%.6f", key="imp_cr_tp1")
+                _ci_tp2 = cc6.number_input("TP2 (€)", min_value=0.0, value=float(_cpt.get("tp2_price", 0.0)), format="%.6f", key="imp_cr_tp2")
+                _ci_sl = cc7.number_input("Stop-Loss (€)", min_value=0.0, value=float(_cpt.get("sl_price", 0.0)), format="%.6f", key="imp_cr_sl")
+                if st.button("✅ Enregistrer la position en BDD (OPEN)", type="primary", key="btn_save_imp_cr"):
+                    if _ci_sym and _ci_px > 0:
+                        new_rec_id = add_recommendation(
+                            symbol=_ci_sym.upper().strip(),
+                            exchange=_ci_exch,
+                            price=_ci_px,
+                            amount_eur=_ci_amt,
+                            tp1_price=_ci_tp1 if _ci_tp1 > 0 else round(_ci_px * 1.22, 6),
+                            tp2_price=_ci_tp2 if _ci_tp2 > 0 else round(_ci_px * 1.50, 6),
+                            sl_price=_ci_sl if _ci_sl > 0 else round(_ci_px * 0.85, 6),
+                            sl_type="invalidation",
+                            btc_price_entry=btc_live_eur,
+                        )
+                        mark_trade_taken(new_rec_id)
+                        get_cached_open_positions.clear()
+                        del st.session_state["parsed_cr_tkt"]
+                        st.success(f"✅ Position {_ci_sym.upper()} ({_ci_exch}) enregistrée et activée (ID {new_rec_id}) !")
+                        st.rerun()
+                    else:
+                        st.warning("Veuillez renseigner au minimum le Symbole et le Prix d'entrée (€).")
+
     else:
         st.info("Aucune position active trouvée.")
 
@@ -1758,159 +1832,247 @@ if active_view == "📊 Positions Actives (Live & BTC)":
 
 
 # ==========================================
-# ONGLET 2 : MICROSTRUCTURE & DÉRIVÉS
+# ONGLET 2 : MARCHÉ & SCREENER UNIFIÉ (DÉCOUVERTE + RSI + FUNDING/OI)
 # ==========================================
-elif active_view == "🔥 Microstructure & Dérivés":
-    with st.expander("📖 Guide de lecture — Microstructure & Dérivés"):
-        st.markdown("""
-            Analyse du sentiment de marché dérivés sur les actifs de votre portefeuille :
-            * **Funding Rate (8h) :** Taux d'intérêt payé entre Longs et Shorts.
-              * **> +0.03%** : Surchauffe acheteuse (risque de Long Squeeze).
-              * **< -0.01%** : Surchauffe vendeuse (opportunité de Short Squeeze).
-            * **Open Interest (OI) :** Capital total engagé sur les marchés à terme.
-        """)
+elif active_view == "🔭 Marché & Screener":
+    if show_cr_guides:
+        with st.expander("📖 Guide de lecture — Marché, Screener & Microstructure"):
+            st.markdown("""
+                Centre d'analyse de marché unifié :
+                * **Découverte Dynamique :** Scan temps réel des opportunités liquides OKX/Kraken (hors Majeures, CORE et positions ouvertes).
+                * **Heatmap RSI Multi-TF :** Cartographie RSI de Wilder (`limit=100`) sur 15m, 1h, 4h et 1D.
+                * **Microstructure & Dérivés :** Funding Rate 8h (> +0.03% = surchauffe longs ; < -0.01% = potentiel short squeeze) et Open Interest USD.
+            """)
 
-    st.subheader("🔥 Microstructure de Marché — Funding Rates & Open Interest")
+    mkt_t1, mkt_t2, mkt_t3 = st.tabs([
+        "🔍 Découverte Dynamique",
+        "🔥 Heatmap RSI Multi-TF",
+        "🌊 Funding Rates & Open Interest",
+    ])
 
-    if not FUNDING_ENGINE_AVAILABLE:
-        st.warning("⚠️ Le module `funding_oi_engine.py` est introuvable.")
-    else:
-        user_crypto_list = set()
-        for p in (get_cached_open_positions() or []):
-            if len(p) > 1 and p[1]:
-                user_crypto_list.add(str(p[1]).upper().replace("USDT", "").replace("EUR", "").strip())
-
-        try:
-            _bal_tab2 = get_cached_crypto_balances() or {}
-            for asset in _bal_tab2.keys():
-                if asset not in ["USDT", "USDC", "EUR", "USD"]:
-                    user_crypto_list.add(str(asset).upper().strip())
-        except Exception:
-            pass
+    with mkt_t1:
+        st.subheader("🔍 Moteur de Découverte Dynamique du Marché (v4.3.1)")
+        col_disc1, col_disc2 = st.columns([1, 3])
+        with col_disc1:
+            force_rescan = st.button("🔄 Forcer le Re-scan du Marché", type="primary", key="btn_force_rescan_mkt")
+        with col_disc2:
+            st.caption("💡 Le scan dynamique est mis en cache pendant 15 minutes (TTL) pour préserver le CPU de la VM.")
 
         if DISCOVERY_ENGINE_AVAILABLE:
             try:
-                _, dyn_syms_tab2 = get_cached_dynamic_candidates(top_n=15)
-                user_crypto_list.update(dyn_syms_tab2)
+                candidates_admin, symbols_admin = get_dynamic_speculative_candidates(
+                    top_n=15, min_volume_usd=4_000_000, force_refresh=force_rescan
+                )
+                if force_rescan:
+                    st.success("✅ Marché réanalysé en direct avec succès !")
+                if candidates_admin:
+                    st.markdown(f"**{len(candidates_admin)} pépites actuellement sélectionnées :** `{', '.join(symbols_admin)}`")
+                    _raw_df = pd.DataFrame(candidates_admin)
+                    for _col_def, _val_def in [
+                        ("speculative_score", 0.0), ("pnl_7d_pct", 0.0), ("alpha_7d_pct", 0.0),
+                        ("rsi_1h", 50.0), ("atr_14d_pct", 8.0),
+                    ]:
+                        if _col_def not in _raw_df.columns:
+                            _raw_df[_col_def] = _val_def
+                    df_disc_admin = _raw_df[
+                        ["symbol", "speculative_score", "last_price", "volume_24h_usd", "pnl_24h_pct", "pnl_7d_pct", "alpha_7d_pct", "rsi_1h", "rsi_4h", "rsi_1d", "atr_14d_pct", "funding_8h_pct", "opportunity_type"]
+                    ].copy()
+                    df_disc_admin.columns = [
+                        "Symbole", "Score", "Prix ($)", "Vol 24h", "24h (%)", "7j (%)", "α 7j (%)", "RSI 1h", "RSI 4h", "RSI 1D", "ATR 14j", "Funding 8h", "Profil Opportunité"
+                    ]
+                    styled_disc = df_disc_admin.style.format({
+                        "Score": "{:.1f}",
+                        "Prix ($)": lambda x: f"{x:.4f} $" if x < 10 else f"{x:.2f} $",
+                        "Vol 24h": lambda x: f"{x/1e6:,.1f} M$",
+                        "24h (%)": "{:+,.1f}%",
+                        "7j (%)": "{:+,.1f}%",
+                        "α 7j (%)": "{:+,.1f}%",
+                        "RSI 1h": "{:.1f}",
+                        "RSI 4h": "{:.1f}",
+                        "RSI 1D": "{:.1f}",
+                        "ATR 14j": "{:.1f}%",
+                        "Funding 8h": "{:+,.4f}%",
+                    })
+                    st.dataframe(styled_disc, width="stretch", hide_index=True)
+                else:
+                    st.info("Aucun candidat éligible extrait pour le moment.")
+            except Exception as e:
+                st.error(f"Erreur lors du scan de découverte : {e}")
+        else:
+            st.warning("⚠️ Module `market_discovery_engine.py` non disponible.")
+
+    with mkt_t2:
+        st.subheader("🔥 Heatmap RSI Multi-Timeframe (Wilder limit=100)")
+        if RSI_ENGINE_AVAILABLE:
+            dyn_rsi_syms = []
+            if DISCOVERY_ENGINE_AVAILABLE:
+                try:
+                    _, dyn_rsi_syms = get_cached_dynamic_candidates(top_n=15)
+                except Exception:
+                    pass
+            _alert_open_pos = get_cached_open_positions() or []
+            tracked_symbols = list(
+                {str(p[1]).upper().replace("USDT", "").replace("EUR", "").strip() for p in _alert_open_pos if len(p) > 1 and p[1]}
+                | set(dyn_rsi_syms)
+                | {"BTC", "ETH", "SOL"}
+            )
+            if st.button("🔄 Actualiser la Heatmap RSI", key="btn_refresh_rsi_mkt"):
+                get_cached_rsi_matrix.clear()
+                st.rerun()
+            df_rsi = get_cached_rsi_matrix(tuple(sorted(tracked_symbols)))
+            if not df_rsi.empty:
+                styled_df = df_rsi.style.map(color_rsi, subset=["15m", "1h", "4h", "1d"])
+                st.dataframe(styled_df, width="stretch", hide_index=True)
+                survendu_list = df_rsi[df_rsi["15m"] <= 30]["Actif"].tolist()
+                surachete_list = df_rsi[df_rsi["4h"] >= 75]["Actif"].tolist()
+                if survendu_list:
+                    st.success(f"💡 **Opportunité de rebond court terme (RSI 15m ≤ 30)** : {', '.join(survendu_list)}")
+                if surachete_list:
+                    st.warning(f"⚠️ **Zone de surachat / Prise de profit recommandée (RSI 4h ≥ 75)** : {', '.join(surachete_list)}")
+        else:
+            st.info("Module RSI Engine non disponible.")
+
+    with mkt_t3:
+        st.subheader("🔥 Microstructure de Marché — Funding Rates & Open Interest")
+        if not FUNDING_ENGINE_AVAILABLE:
+            st.warning("⚠️ Le module `funding_oi_engine.py` est introuvable.")
+        else:
+            user_crypto_list = set()
+            for p in (get_cached_open_positions() or []):
+                if len(p) > 1 and p[1]:
+                    user_crypto_list.add(str(p[1]).upper().replace("USDT", "").replace("EUR", "").strip())
+
+            try:
+                _bal_tab2 = get_cached_crypto_balances() or {}
+                for asset in _bal_tab2.keys():
+                    if asset not in ["USDT", "USDC", "EUR", "USD"]:
+                        user_crypto_list.add(str(asset).upper().strip())
             except Exception:
                 pass
 
-        if not user_crypto_list:
-            user_crypto_list = {"BTC", "ETH", "SOL", "HYPE", "WLD", "ENA", "SEI", "APT"}
-
-        col_btn, _ = st.columns([1, 4])
-        with col_btn:
-            refresh_foi = st.button("🔄 Rafraîchir Funding/OI", key="btn_refresh_foi")
-
-        if refresh_foi:
-            with st.spinner(
-                f"Analyse des dérivés pour vos {len(user_crypto_list)} actifs..."
-            ):
+            if DISCOVERY_ENGINE_AVAILABLE:
                 try:
-                    st.session_state["funding_data"] = get_funding_oi_summary(
-                        symbols=list(user_crypto_list)
-                    )
-                except Exception as e:
-                    st.error(
-                        "Erreur lors de la récupération des données microstructure :"
-                        f" {e}"
-                    )
+                    _, dyn_syms_tab2 = get_cached_dynamic_candidates(top_n=15)
+                    user_crypto_list.update(dyn_syms_tab2)
+                except Exception:
+                    pass
 
-        data_foi = st.session_state.get("funding_data", {})
+            if not user_crypto_list:
+                user_crypto_list = {"BTC", "ETH", "SOL", "HYPE", "WLD", "ENA", "SEI", "APT"}
 
-        if not data_foi or "pairs" not in data_foi or not data_foi["pairs"]:
-            st.info(
-                "Cliquez sur 'Rafraîchir Funding/OI' pour analyser vos actifs en"
-                " direct."
-            )
-        else:
-            avg_fr = data_foi.get("avg_funding_rate", 0.0)
-            total_oi = data_foi.get("total_open_interest_usd", 0.0)
-            overheated_longs = data_foi.get("overheated_longs_count", 0)
-            short_squeeze_candidates = data_foi.get("short_squeeze_count", 0)
+            col_btn, _ = st.columns([1, 4])
+            with col_btn:
+                refresh_foi = st.button("🔄 Rafraîchir Funding/OI", key="btn_refresh_foi")
 
-            m1, m2, m3, m4 = st.columns(4)
-            m1.metric(
-                "Funding Rate Moyen (8h)",
-                f"{avg_fr:+.4f} %",
-                delta=(
-                    "Surchauffe Acheteuse"
-                    if avg_fr > 0.03
-                    else ("Neutre / Sain" if avg_fr >= 0 else "Dominance Vendeuse")
-                ),
-                delta_color="inverse" if avg_fr > 0.03 else "normal",
-            )
-            m2.metric(
-                "Open Interest Total (Portefeuille)",
-                f"{total_oi / 1e6:,.1f} M$",
-            )
-            m3.metric(
-                "Risque Long Squeeze",
-                f"{overheated_longs} pair(s)",
-                delta="Alerte Surchauffe" if overheated_longs > 0 else "Niveau Sain",
-                delta_color="inverse" if overheated_longs > 0 else "normal",
-            )
-            m4.metric(
-                "Potentiel Short Squeeze",
-                f"{short_squeeze_candidates} pair(s)",
-                delta=(
-                    "Opportunité Rebond" if short_squeeze_candidates > 0 else "Calme"
-                ),
-                delta_color="normal" if short_squeeze_candidates > 0 else "off",
-            )
+            if refresh_foi:
+                with st.spinner(
+                    f"Analyse des dérivés pour vos {len(user_crypto_list)} actifs..."
+                ):
+                    try:
+                        st.session_state["funding_data"] = get_funding_oi_summary(
+                            symbols=list(user_crypto_list)
+                        )
+                    except Exception as e:
+                        st.error(
+                            "Erreur lors de la récupération des données microstructure :"
+                            f" {e}"
+                        )
 
-            st.markdown("---")
+            data_foi = st.session_state.get("funding_data", {})
 
-            df_funding = pd.DataFrame(data_foi["pairs"])
+            if not data_foi or "pairs" not in data_foi or not data_foi["pairs"]:
+                st.info(
+                    "Cliquez sur 'Rafraîchir Funding/OI' pour analyser vos actifs en"
+                    " direct."
+                )
+            else:
+                avg_fr = data_foi.get("avg_funding_rate", 0.0)
+                total_oi = data_foi.get("total_open_interest_usd", 0.0)
+                overheated_longs = data_foi.get("overheated_longs_count", 0)
+                short_squeeze_candidates = data_foi.get("short_squeeze_count", 0)
 
-            if not df_funding.empty:
-                def style_funding_rate(val):
-                    if isinstance(val, (int, float)):
-                        if val > 0.03:
-                            return (
-                                "color: #FF4B4B; font-weight: bold; background-color:"
-                                " rgba(255, 75, 75, 0.12);"
-                            )
-                        elif val < -0.01:
-                            return (
-                                "color: #00FF00; font-weight: bold; background-color:"
-                                " rgba(0, 255, 0, 0.12);"
-                            )
-                        elif val >= 0:
-                            return "color: #FFA500;"
-                    return ""
+                m1, m2, m3, m4 = st.columns(4)
+                m1.metric(
+                    "Funding Rate Moyen (8h)",
+                    f"{avg_fr:+.4f} %",
+                    delta=(
+                        "Surchauffe Acheteuse"
+                        if avg_fr > 0.03
+                        else ("Neutre / Sain" if avg_fr >= 0 else "Dominance Vendeuse")
+                    ),
+                    delta_color="inverse" if avg_fr > 0.03 else "normal",
+                )
+                m2.metric(
+                    "Open Interest Total (Portefeuille)",
+                    f"{total_oi / 1e6:,.1f} M$",
+                )
+                m3.metric(
+                    "Risque Long Squeeze",
+                    f"{overheated_longs} pair(s)",
+                    delta="Alerte Surchauffe" if overheated_longs > 0 else "Niveau Sain",
+                    delta_color="inverse" if overheated_longs > 0 else "normal",
+                )
+                m4.metric(
+                    "Potentiel Short Squeeze",
+                    f"{short_squeeze_candidates} pair(s)",
+                    delta=(
+                        "Opportunité Rebond" if short_squeeze_candidates > 0 else "Calme"
+                    ),
+                    delta_color="normal" if short_squeeze_candidates > 0 else "off",
+                )
 
-                df_display_foi = df_funding[[
-                    "symbol",
-                    "exchange",
-                    "funding_rate_8h_pct",
-                    "funding_rate_annual_pct",
-                    "open_interest_usd",
-                    "bias_status",
-                ]].copy()
+                st.markdown("---")
 
-                df_display_foi.columns = [
-                    "Symbole",
-                    "Exchange",
-                    "Funding 8h (%)",
-                    "Funding Annuel (%)",
-                    "Open Interest ($)",
-                    "Biais Microstructure",
-                ]
+                df_funding = pd.DataFrame(data_foi["pairs"])
 
-                styled_df_foi = df_display_foi.style.format({
-                    "Funding 8h (%)": "{:+,.4f} %",
-                    "Funding Annuel (%)": "{:+,.2f} %",
-                    "Open Interest ($)": "{:,.0f} $",
-                }).map(style_funding_rate, subset=["Funding 8h (%)"])
+                if not df_funding.empty:
+                    def style_funding_rate(val):
+                        if isinstance(val, (int, float)):
+                            if val > 0.03:
+                                return (
+                                    "color: #FF4B4B; font-weight: bold; background-color:"
+                                    " rgba(255, 75, 75, 0.12);"
+                                )
+                            elif val < -0.01:
+                                return (
+                                    "color: #00FF00; font-weight: bold; background-color:"
+                                    " rgba(0, 255, 0, 0.12);"
+                                )
+                            elif val >= 0:
+                                return "color: #FFA500;"
+                        return ""
 
-                st.dataframe(styled_df_foi, use_container_width=True)
+                    df_display_foi = df_funding[[
+                        "symbol",
+                        "exchange",
+                        "funding_rate_8h_pct",
+                        "funding_rate_annual_pct",
+                        "open_interest_usd",
+                        "bias_status",
+                    ]].copy()
+
+                    df_display_foi.columns = [
+                        "Symbole",
+                        "Exchange",
+                        "Funding 8h (%)",
+                        "Funding Annuel (%)",
+                        "Open Interest ($)",
+                        "Biais Microstructure",
+                    ]
+
+                    styled_df_foi = df_display_foi.style.format({
+                        "Funding 8h (%)": "{:+,.4f} %",
+                        "Funding Annuel (%)": "{:+,.2f} %",
+                        "Open Interest ($)": "{:,.0f} $",
+                    }).map(style_funding_rate, subset=["Funding 8h (%)"])
+
+                    st.dataframe(styled_df_foi, use_container_width=True)
 
 
 # ==========================================
 # ONGLET 3 : CENTRE D'ALERTES & RAPPROCHEMENT
 # ==========================================
-elif active_view == "🔔 Centre d'Alertes":
+elif active_view == "🔔 Alertes & Réconciliation":
     with st.expander("📖 Guide du Centre d'Alertes, Réconciliation & Zombies"):
         st.markdown("""
             Vigie automatisée de votre cockpit :
@@ -2143,54 +2305,6 @@ elif active_view == "🔔 Centre d'Alertes":
         st.success("🟢 **Santé du portefeuille optimale :** Aucun actif zombie détecté. Le capital est protégé contre l'attrition lente face au Bitcoin.")
 
     st.markdown("---")
-    st.subheader("🔥 Heatmap RSI Multi-Timeframe")
-    st.markdown(
-        "Cartographie en temps réel du RSI (15m, 1h, 4h, 1D) sur vos actifs et"
-        " positions actives :"
-    )
-
-    if RSI_ENGINE_AVAILABLE:
-        dyn_rsi_syms = []
-        if DISCOVERY_ENGINE_AVAILABLE:
-            try:
-                _, dyn_rsi_syms = get_cached_dynamic_candidates(top_n=15)
-            except Exception:
-                pass
-
-        _alert_open_pos = get_cached_open_positions() or []
-        tracked_symbols = list(
-            {str(p[1]).upper().replace("USDT", "").replace("EUR", "").strip() for p in _alert_open_pos if len(p) > 1 and p[1]}
-            | set(dyn_rsi_syms)
-            | {"BTC", "ETH", "SOL"}
-        )
-
-        if st.button("🔄 Actualiser la Heatmap RSI"):
-            get_cached_rsi_matrix.clear()
-            st.rerun()
-
-        df_rsi = get_cached_rsi_matrix(tuple(sorted(tracked_symbols)))
-
-        if not df_rsi.empty:
-            styled_df = df_rsi.style.map(color_rsi, subset=["15m", "1h", "4h", "1d"])
-            st.dataframe(styled_df, width="stretch", hide_index=True)
-
-            survendu_list = df_rsi[df_rsi["15m"] <= 30]["Actif"].tolist()
-            surachete_list = df_rsi[df_rsi["4h"] >= 75]["Actif"].tolist()
-
-            if survendu_list:
-                st.success(
-                    "💡 **Opportunité de rebond court terme (RSI 15m ≤ 30)** :"
-                    f" {', '.join(survendu_list)}"
-                )
-            if surachete_list:
-                st.warning(
-                    "⚠️ **Zone de surachat / Prise de profit recommandée (RSI 4h ≥"
-                    f" 75)** : {', '.join(surachete_list)}"
-                )
-    else:
-        st.info("Module RSI Engine non disponible.")
-
-    st.markdown("---")
     st.subheader("🔔 Vigie des Risques & Marché")
 
     alerts_list = []
@@ -2358,7 +2472,7 @@ elif active_view == "🔔 Centre d'Alertes":
 # ==========================================
 # ONGLET 4 : ASSISTANT IA PRO (SSOT EXTERNALISÉ)
 # ==========================================
-elif active_view == "🤖 Assistant IA Pro":
+elif active_view == "🤖 Stratège IA":
     with st.expander("📖 Guide de l'Assistant IA Conversationnel (Architecture SSOT & Benchmark BTC)"):
         st.markdown("""
             Votre stratège crypto personnel en direct :
@@ -2927,269 +3041,218 @@ POSITIONS OUVERTES EN BDD :
                     st.error(f"⚠️ Impossible d'obtenir une réponse de Gemini : {e}")
 
 # ==========================================
-# ONGLET 5 : ADMINISTRATION & MONITORING
+# ONGLET 5 : ADMINISTRATION & MONITORING (EN SOUS-ONGLETS)
 # ==========================================
-elif active_view == "🛠️ Administration & Monitoring":
-    with st.expander("📖 Guide du Monitoring Technique & de l'Administration"):
-        st.markdown("""
-            Surveillez l'état de santé de vos connecteurs et administrez votre cockpit :
-            * **Découverte Dynamique :** Supervision et re-scan forcé du vivier de marché.
-            * **Connecteurs API :** Vérification de la disponibilité des exchanges.
-            * **Configuration Gemini SSOT :** Ajustez dynamiquement la priorité des modèles, timeouts et retries.
-            * **Administration Prompts SSOT :** Éditez et restaurez les prompts Markdown (`.md`) d'expertise IA.
-            * **Journaux Système (Logs) :** Visualisez les derniers événements des services en arrière-plan.
-        """)
+elif active_view == "⚙️ Administration":
+    if show_cr_guides:
+        with st.expander("📖 Guide du Monitoring Technique & de l'Administration"):
+            st.markdown("""
+                Administrez votre cockpit Crypto :
+                * **Connecteurs API :** Statut des exchanges.
+                * **Configuration Gemini SSOT :** Priorité des modèles, timeouts, retries et budget Thinking.
+                * **Administration Prompts SSOT :** Édition et restauration `.bak` des prompts Markdown (`.md`).
+                * **Journaux Système (Logs) :** Derniers événements des services systemd.
+            """)
 
-    st.subheader("🔍 Moteur de Découverte Dynamique du Marché (v4.1.0)")
-    st.markdown(
-        "Supervisez et forcez en temps réel le scan des opportunités liquides d'OKX/Kraken. "
-        "Le vivier dynamique filtre automatiquement vos Majeures, votre poche CORE et vos positions ouvertes."
-    )
+    cr_adm1, cr_adm2, cr_adm3, cr_adm4 = st.tabs([
+        "⚙️ Modèles Gemini",
+        "📜 Prompts SSOT",
+        "📜 Logs Systemd",
+        "🔌 Connecteurs API",
+    ])
 
-    col_disc1, col_disc2 = st.columns([1, 3])
-    with col_disc1:
-        force_rescan = st.button("🔄 Forcer le Re-scan du Marché", type="primary", key="btn_force_rescan_admin")
+    with cr_adm4:
+        st.subheader("🔌 État de Santé des Connecteurs API")
+        col_m1, col_m2 = st.columns(2)
+        with col_m1:
+            st.markdown("#### 🐙 Kraken")
+            st.metric("Statut API", "Opérationnel 🟢", delta="Latence < 150ms")
+        with col_m2:
+            st.markdown("#### 🅾️ OKX")
+            st.metric("Statut API", "Opérationnel 🟢", delta="Latence < 120ms")
 
-    with col_disc2:
-        st.caption("💡 Le scan dynamique est mis en cache pendant 15 minutes (TTL) pour préserver le CPU de la VM.")
+    with cr_adm1:
+        st.subheader("⚙️ Configuration Centralisée des Modèles Gemini (SSOT)")
+        st.markdown("Ajustez la priorité des modèles Gemini, le délai de timeout et le nombre de retries applicables à l'ensemble des moteurs du projet :")
 
-    if DISCOVERY_ENGINE_AVAILABLE:
-        try:
-            candidates_admin, symbols_admin = get_dynamic_speculative_candidates(
-                top_n=15, min_volume_usd=4_000_000, force_refresh=force_rescan
+        gemini_cfg = load_gemini_config()
+        models_list = gemini_cfg.get("models_priority") or gemini_cfg.get("models", [])
+        models_list_str = "\n".join(models_list)
+
+        col_cfg1, col_cfg2 = st.columns([2, 1])
+        with col_cfg1:
+            new_models_str = st.text_area(
+                "Ordre de priorité des modèles Gemini (1 par ligne)",
+                value=models_list_str,
+                height=160,
+                help="En cas de surcharge ou timeout, le système tente le modèle N fois avant de basculer automatiquement sur le modèle suivant.",
             )
-            if force_rescan:
-                st.success("✅ Marché réanalysé en direct avec succès !")
-
-            if candidates_admin:
-                st.markdown(f"**{len(candidates_admin)} pépites actuellement sélectionnées :** `{', '.join(symbols_admin)}`")
-                _raw_df = pd.DataFrame(candidates_admin)
-                for _col_def, _val_def in [
-                    ("speculative_score", 0.0), ("pnl_7d_pct", 0.0), ("alpha_7d_pct", 0.0),
-                    ("rsi_1h", 50.0), ("atr_14d_pct", 8.0),
-                ]:
-                    if _col_def not in _raw_df.columns:
-                        _raw_df[_col_def] = _val_def
-                df_disc_admin = _raw_df[
-                    ["symbol", "speculative_score", "last_price", "volume_24h_usd", "pnl_24h_pct", "pnl_7d_pct", "alpha_7d_pct", "rsi_1h", "rsi_4h", "rsi_1d", "atr_14d_pct", "funding_8h_pct", "opportunity_type"]
-                ].copy()
-                df_disc_admin.columns = [
-                    "Symbole", "Score", "Prix ($)", "Vol 24h", "24h (%)", "7j (%)", "α 7j (%)", "RSI 1h", "RSI 4h", "RSI 1D", "ATR 14j", "Funding 8h", "Profil Opportunité"
-                ]
-
-                styled_disc = df_disc_admin.style.format({
-                    "Score": "{:.1f}",
-                    "Prix ($)": lambda x: f"{x:.4f} $" if x < 10 else f"{x:.2f} $",
-                    "Vol 24h": lambda x: f"{x/1e6:,.1f} M$",
-                    "24h (%)": "{:+,.1f}%",
-                    "7j (%)": "{:+,.1f}%",
-                    "α 7j (%)": "{:+,.1f}%",
-                    "RSI 1h": "{:.1f}",
-                    "RSI 4h": "{:.1f}",
-                    "RSI 1D": "{:.1f}",
-                    "ATR 14j": "{:.1f}%",
-                    "Funding 8h": "{:+,.4f}%",
-                })
-                st.dataframe(styled_disc, width="stretch", hide_index=True)
-            else:
-                st.info("Aucun candidat éligible extrait pour le moment.")
-        except Exception as e:
-            st.error(f"Erreur lors du scan de découverte : {e}")
-    else:
-        st.warning("⚠️ Module `market_discovery_engine.py` non disponible.")
-
-    st.markdown("---")
-    st.subheader("🔌 État de Santé des Connecteurs API")
-    col_m1, col_m2 = st.columns(2)
-    with col_m1:
-        st.markdown("#### 🐙 Kraken")
-        st.metric("Statut API", "Opérationnel 🟢", delta="Latence < 150ms")
-    with col_m2:
-        st.markdown("#### 🅾️ OKX")
-        st.metric("Statut API", "Opérationnel 🟢", delta="Latence < 120ms")
-
-    st.markdown("---")
-    st.subheader("⚙️ Configuration Centralisée des Modèles Gemini (SSOT)")
-    st.markdown("Ajustez la priorité des modèles Gemini, le délai de timeout et le nombre de retries applicables à l'ensemble des moteurs du projet :")
-
-    gemini_cfg = load_gemini_config()
-    models_list = gemini_cfg.get("models_priority") or gemini_cfg.get("models", [])
-    models_list_str = "\n".join(models_list)
-
-    col_cfg1, col_cfg2 = st.columns([2, 1])
-    with col_cfg1:
-        new_models_str = st.text_area(
-            "Ordre de priorité des modèles Gemini (1 par ligne)",
-            value=models_list_str,
-            height=160,
-            help="En cas de surcharge ou timeout, le système tente le modèle N fois avant de basculer automatiquement sur le modèle suivant.",
-        )
-    with col_cfg2:
-        new_timeout = st.number_input(
-            "Timeout par modèle (secondes)",
-            min_value=10,
-            max_value=120,
-            value=int(gemini_cfg.get("timeout_seconds", 45)),
-            step=5,
-        )
-        new_retries = st.number_input(
-            "Nombre de retries par modèle",
-            min_value=1,
-            max_value=5,
-            value=int(gemini_cfg.get("max_retries_per_model", 1)),
-            step=1,
-            help="Nombre de tentatives sur un même modèle en cas d'erreur 503/timeout avant d'effectuer la bascule sur le modèle suivant.",
-        )
-        new_thinking = st.number_input(
-            "Budget Thinking Hydrogen (tokens)",
-            min_value=-1,
-            max_value=24576,
-            value=int(gemini_cfg.get("hydrogen_thinking_budget", 1024)),
-            step=256,
-            help="Plafond de réflexion interne pour gemini-helium / gemini-4-hydrogen : 0 = Désactivé | 1024 = Low (Économique) | 4096 = Medium | 8192 = High | -1 = Dynamique auto.",
-        )
-        st.caption("💡 **Repères :** `1024` = Low | `4096` = Medium | `8192` = High | `-1` = Auto")
-        if st.button("💾 Enregistrer la Configuration Gemini", type="primary"):
-            parsed_models = [m.strip() for m in new_models_str.split("\n") if m.strip()]
-            updated_cfg = {
-                "models_priority": parsed_models,
-                "models": parsed_models,
-                "timeout_seconds": int(new_timeout),
-                "max_retries_per_model": int(new_retries),
-                "hydrogen_thinking_budget": int(new_thinking),
-            }
-            if save_gemini_config(updated_cfg):
-                st.success("✅ Configuration Gemini mise à jour et appliquée à tous les services !")
-                send_telegram_notify(
-                    "⚙️ *CONFIGURATION GEMINI MISE À JOUR VIA WEB*\n"
-                    f"• Priorité : {', '.join(parsed_models)}\n"
-                    f"• Timeout : {new_timeout}s | Retries : {new_retries} | Thinking Hydrogen : {new_thinking} tok"
-                )
-                st.rerun()
-            else:
-                st.error("❌ Erreur lors de la sauvegarde de la configuration.")
-
-    st.markdown("---")
-    st.subheader("📜 Administration & Édition des Prompts System SSOT (.md)")
-    st.markdown(
-        "Consultez, modifiez et restaurez en direct les consignes métier, les rôles IA et les verrous de Risk Management "
-        "qui pilotent l'ensemble de vos analyses."
-    )
-
-    if not PROMPT_LOADER_AVAILABLE:
-        st.error("⚠️ Le module `prompt_loader.py` n'est pas disponible.")
-    else:
-        available_prompts = list_available_prompts()
-        if "macro_arbitrage" not in available_prompts and os.path.exists("prompts/macro_arbitrage.md"):
-            available_prompts.append("macro_arbitrage")
-
-        prompt_descriptions = {
-            "advisor_speculative": "🎯 Rapport Spéculatif — Découverte Dynamique Marché & Confluence Swing 1–30j",
-            "auto_tpsl": "🤖 Moteur de recalibrage automatique TP/SL (Cron 8h & Manuel)",
-            "flash_advice": "⚡ Conseil Flash IA & Alertes Telegram (Sentinelle 24/7)",
-            "macro_arbitrage": "⚖️ Stratégie Macro, Boussole de Flux & Thèses CORE 1-Click",
-            "project_rules": "⚙️ Règles fondamentales du projet, arbitrages & Cash-Neutral strict",
-            "risk_manager": "🛡️ Audit de sécurité, vérification des Stop-Loss et de l'exposition",
-        }
-
-        selected_prompt_key = st.selectbox(
-            "Sélectionnez le fichier de prompt à administrer",
-            options=sorted(list(set(available_prompts))),
-            format_func=lambda x: f"{x}.md — {prompt_descriptions.get(x, 'Prompt personnalisé')}",
-            key="select_prompt_admin",
-        )
-
-        current_raw_text = get_raw_prompt(selected_prompt_key)
-
-        st.info(
-            f"📌 **Fichier actif :** `prompts/{selected_prompt_key}.md` | **Taille :** {len(current_raw_text)} caractères"
-        )
-
-        st.warning(
-            "⚠️ **PRÉCAUTIONS D'USAGE CRITIQUES :**\n"
-            "• Toute modification prend effet **immédiatement** pour tous les rapports Telegram, le cron de 8h et l'assistant IA.\n"
-            "• Ne supprimez pas les consignes de formatage JSON ni les verrous de sécurité.\n"
-            "• Un fichier de secours (`.bak`) est automatiquement généré à chaque sauvegarde pour permettre une restauration en 1 clic."
-        )
-
-        edited_prompt_text = st.text_area(
-            f"Éditeur de contenu — prompts/{selected_prompt_key}.md",
-            value=current_raw_text,
-            height=320,
-            key=f"text_area_{selected_prompt_key}",
-        )
-
-        p_col1, p_col2, p_col3 = st.columns([2, 1, 1])
-        with p_col1:
-            confirm_save = st.checkbox(
-                f"Je confirme vouloir modifier les consignes système de `{selected_prompt_key}.md`",
-                key=f"chk_confirm_{selected_prompt_key}",
+        with col_cfg2:
+            new_timeout = st.number_input(
+                "Timeout par modèle (secondes)",
+                min_value=10,
+                max_value=120,
+                value=int(gemini_cfg.get("timeout_seconds", 45)),
+                step=5,
             )
-        with p_col2:
-            if st.button(
-                "💾 Enregistrer le Prompt",
-                type="primary",
-                disabled=not confirm_save,
-                key=f"btn_save_{selected_prompt_key}",
-            ):
-                if save_system_prompt(selected_prompt_key, edited_prompt_text):
-                    st.cache_data.clear()
+            new_retries = st.number_input(
+                "Nombre de retries par modèle",
+                min_value=1,
+                max_value=5,
+                value=int(gemini_cfg.get("max_retries_per_model", 1)),
+                step=1,
+                help="Nombre de tentatives sur un même modèle en cas d'erreur 503/timeout avant d'effectuer la bascule sur le modèle suivant.",
+            )
+            new_thinking = st.number_input(
+                "Budget Thinking Hydrogen (tokens)",
+                min_value=-1,
+                max_value=24576,
+                value=int(gemini_cfg.get("hydrogen_thinking_budget", 1024)),
+                step=256,
+                help="Plafond de réflexion interne pour gemini-helium / gemini-4-hydrogen : 0 = Désactivé | 1024 = Low (Économique) | 4096 = Medium | 8192 = High | -1 = Dynamique auto.",
+            )
+            st.caption("💡 **Repères :** `1024` = Low | `4096` = Medium | `8192` = High | `-1` = Auto")
+            if st.button("💾 Enregistrer la Configuration Gemini", type="primary"):
+                parsed_models = [m.strip() for m in new_models_str.split("\n") if m.strip()]
+                updated_cfg = {
+                    "models_priority": parsed_models,
+                    "models": parsed_models,
+                    "timeout_seconds": int(new_timeout),
+                    "max_retries_per_model": int(new_retries),
+                    "hydrogen_thinking_budget": int(new_thinking),
+                }
+                if save_gemini_config(updated_cfg):
+                    st.success("✅ Configuration Gemini mise à jour et appliquée à tous les services !")
                     send_telegram_notify(
-                        f"📜 *PROMPT SYSTEM MODIFIÉ VIA DASHBOARD*\n"
-                        f"• Fichier : `prompts/{selected_prompt_key}.md`\n"
-                        f"• Un backup `.bak` a été créé automatiquement."
-                    )
-                    st.success(
-                        f"✅ Prompt `{selected_prompt_key}.md` mis à jour avec succès ! Cache purgé."
+                        "⚙️ *CONFIGURATION GEMINI MISE À JOUR VIA WEB*\n"
+                        f"• Priorité : {', '.join(parsed_models)}\n"
+                        f"• Timeout : {new_timeout}s | Retries : {new_retries} | Thinking Hydrogen : {new_thinking} tok"
                     )
                     st.rerun()
                 else:
-                    st.error(
-                        f"❌ Échec de la sauvegarde du fichier `prompts/{selected_prompt_key}.md`."
-                    )
-        with p_col3:
-            if st.button("🔄 Restaurer Backup (.bak)", key=f"btn_restore_{selected_prompt_key}"):
-                if restore_backup_prompt(selected_prompt_key):
-                    st.cache_data.clear()
-                    send_telegram_notify(
-                        f"🔄 *PROMPT SYSTEM RESTAURÉ VIA DASHBOARD*\n"
-                        f"• Fichier : `prompts/{selected_prompt_key}.md` restauré depuis son backup `.bak`."
-                    )
-                    st.success(
-                        f"✅ Prompt `{selected_prompt_key}.md` restauré avec succès depuis sa sauvegarde `.bak` !"
-                    )
-                    st.rerun()
-                else:
-                    st.warning(
-                        f"⚠️ Aucune sauvegarde `.bak` disponible pour `{selected_prompt_key}.md`."
-                    )
+                    st.error("❌ Erreur lors de la sauvegarde de la configuration.")
 
-    st.markdown("---")
-    st.subheader("📜 Journaux Système en Direct (Systemd Logs)")
-    log_service = st.selectbox(
-        "Sélectionner le service à inspecter",
-        ["streamlit.service", "finary-bot.service", "cloudflare.service"],
-    )
-
-    if st.button("🔄 Rafraîchir les logs"):
-        st.rerun()
-
-    try:
-        cmd = f"journalctl -u {log_service} -n 30 --no-pager"
-        result = subprocess.run(
-            cmd, shell=True, capture_output=True, text=True, timeout=3
+    with cr_adm2:
+        st.subheader("📜 Administration & Édition des Prompts System SSOT (.md)")
+        st.markdown(
+            "Consultez, modifiez et restaurez en direct les consignes métier, les rôles IA et les verrous de Risk Management "
+            "qui pilotent l'ensemble de vos analyses."
         )
-        if result.returncode != 0 or not result.stdout.strip():
-            log_output = (
-                "⚠️ Impossible de lire les logs systemd directement via l'interface"
-                " web.\n💡 Astuce SSH : sudo journalctl -u"
-                f" {log_service} -n 30"
-            )
+
+        if not PROMPT_LOADER_AVAILABLE:
+            st.error("⚠️ Le module `prompt_loader.py` n'est pas disponible.")
         else:
-            log_output = result.stdout
-    except Exception as e:
-        log_output = f"Erreur lors de la récupération des logs : {e}"
+            available_prompts = list_available_prompts()
+            if "macro_arbitrage" not in available_prompts and os.path.exists("prompts/macro_arbitrage.md"):
+                available_prompts.append("macro_arbitrage")
 
-    st.text_area(
-        f"Dernières lignes de log pour {log_service}", log_output, height=300
-    )
+            prompt_descriptions = {
+                "advisor_speculative": "🎯 Rapport Spéculatif — Découverte Dynamique Marché & Confluence Swing 1–30j",
+                "auto_tpsl": "🤖 Moteur de recalibrage automatique TP/SL (Cron 8h & Manuel)",
+                "flash_advice": "⚡ Conseil Flash IA & Alertes Telegram (Sentinelle 24/7)",
+                "macro_arbitrage": "⚖️ Stratégie Macro, Boussole de Flux & Thèses CORE 1-Click",
+                "project_rules": "⚙️ Règles fondamentales du projet, arbitrages & Cash-Neutral strict",
+                "risk_manager": "🛡️ Audit de sécurité, vérification des Stop-Loss et de l'exposition",
+            }
+
+            selected_prompt_key = st.selectbox(
+                "Sélectionnez le fichier de prompt à administrer",
+                options=sorted(list(set(available_prompts))),
+                format_func=lambda x: f"{x}.md — {prompt_descriptions.get(x, 'Prompt personnalisé')}",
+                key="select_prompt_admin",
+            )
+
+            current_raw_text = get_raw_prompt(selected_prompt_key)
+
+            st.info(
+                f"📌 **Fichier actif :** `prompts/{selected_prompt_key}.md` | **Taille :** {len(current_raw_text)} caractères"
+            )
+
+            st.warning(
+                "⚠️ **PRÉCAUTIONS D'USAGE CRITIQUES :**\n"
+                "• Toute modification prend effet **immédiatement** pour tous les rapports Telegram, le cron de 8h et l'assistant IA.\n"
+                "• Ne supprimez pas les consignes de formatage JSON ni les verrous de sécurité.\n"
+                "• Un fichier de secours (`.bak`) est automatiquement généré à chaque sauvegarde pour permettre une restauration en 1 clic."
+            )
+
+            edited_prompt_text = st.text_area(
+                f"Éditeur de contenu — prompts/{selected_prompt_key}.md",
+                value=current_raw_text,
+                height=320,
+                key=f"text_area_{selected_prompt_key}",
+            )
+
+            p_col1, p_col2, p_col3 = st.columns([2, 1, 1])
+            with p_col1:
+                confirm_save = st.checkbox(
+                    f"Je confirme vouloir modifier les consignes système de `{selected_prompt_key}.md`",
+                    key=f"chk_confirm_{selected_prompt_key}",
+                )
+            with p_col2:
+                if st.button(
+                    "💾 Enregistrer le Prompt",
+                    type="primary",
+                    disabled=not confirm_save,
+                    key=f"btn_save_{selected_prompt_key}",
+                ):
+                    if save_system_prompt(selected_prompt_key, edited_prompt_text):
+                        st.cache_data.clear()
+                        send_telegram_notify(
+                            f"📜 *PROMPT SYSTEM MODIFIÉ VIA DASHBOARD*\n"
+                            f"• Fichier : `prompts/{selected_prompt_key}.md`\n"
+                            f"• Un backup `.bak` a été créé automatiquement."
+                        )
+                        st.success(
+                            f"✅ Prompt `{selected_prompt_key}.md` mis à jour avec succès ! Cache purgé."
+                        )
+                        st.rerun()
+                    else:
+                        st.error(
+                            f"❌ Échec de la sauvegarde du fichier `prompts/{selected_prompt_key}.md`."
+                        )
+            with p_col3:
+                if st.button("🔄 Restaurer Backup (.bak)", key=f"btn_restore_{selected_prompt_key}"):
+                    if restore_backup_prompt(selected_prompt_key):
+                        st.cache_data.clear()
+                        send_telegram_notify(
+                            f"🔄 *PROMPT SYSTEM RESTAURÉ VIA DASHBOARD*\n"
+                            f"• Fichier : `prompts/{selected_prompt_key}.md` restauré depuis son backup `.bak`."
+                        )
+                        st.success(
+                            f"✅ Prompt `{selected_prompt_key}.md` restauré avec succès depuis sa sauvegarde `.bak` !"
+                        )
+                        st.rerun()
+                    else:
+                        st.warning(
+                            f"⚠️ Aucune sauvegarde `.bak` disponible pour `{selected_prompt_key}.md`."
+                        )
+
+    with cr_adm3:
+        st.subheader("📜 Journaux Système en Direct (Systemd Logs)")
+        log_service = st.selectbox(
+            "Sélectionner le service à inspecter",
+            ["streamlit.service", "finary-bot.service", "cloudflare.service"],
+        )
+
+        if st.button("🔄 Rafraîchir les logs"):
+            st.rerun()
+
+        try:
+            cmd = f"journalctl -u {log_service} -n 30 --no-pager"
+            result = subprocess.run(
+                cmd, shell=True, capture_output=True, text=True, timeout=3
+            )
+            if result.returncode != 0 or not result.stdout.strip():
+                log_output = (
+                    "⚠️ Impossible de lire les logs systemd directement via l'interface"
+                    " web.\n💡 Astuce SSH : sudo journalctl -u"
+                    f" {log_service} -n 30"
+                )
+            else:
+                log_output = result.stdout
+        except Exception as e:
+            log_output = f"Erreur lors de la récupération des logs : {e}"
+
+        st.text_area(
+            f"Dernières lignes de log pour {log_service}", log_output, height=300
+        )

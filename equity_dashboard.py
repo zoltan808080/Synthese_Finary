@@ -93,6 +93,10 @@ from equity_geo_engine import (
     format_geo_prompt_summary,
     resolve_asset_geo,
 )
+from ticket_parser import (
+    parse_equity_ticket,
+    compute_sl_tp1_progress,
+)
 from equity_market_engine import (
     get_equity_macro_compass,
     fetch_bulk_equity_metrics,
@@ -339,23 +343,38 @@ def extract_equity_proposals_from_text(text: str):
 
 
 # ==============================================================================
-# HEADER & SIDEBAR
+# HEADER & SIDEBAR (TOUR DE CONTRÔLE)
 # ==============================================================================
-st.title("🏛️ Cockpit Actions, ETF & Patrimoine — Dashboard Analytics (v2.2.0)")
 st.markdown(
-    "*Pilotage par Poches (Socle Salarial LT / Cœur Indiciel MT / Spéculatif Swing 1–30j), Découverte Dynamique, Réconciliation Finary, Alertes Telegram & IA SSOT*"
+    f"<div style='display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;'>"
+    f"<h2 style='margin:0;'>🏛️ Cockpit Actions, ETF &amp; Patrimoine <span style='font-size:14px;color:#38bdf8;'>v2.3</span></h2>"
+    f"<span style='font-size:12px;color:#94a3b8;'>MAJ Live : {datetime.now().strftime('%d/%m/%Y %H:%M')} • PEA BoursoBank &amp; CTO</span>"
+    f"</div>",
+    unsafe_allow_html=True,
 )
 st.markdown("---")
 
 with st.sidebar:
-    st.header("⚙️ Gouvernance Patrimoniale")
+    st.header("🧭 Tour de Contrôle")
     buffer_livret = float(os.getenv("EMERGENCY_FUND_BUFFER_EUR", "13500.0"))
-    st.metric("🛡️ Matelas Livret A Sanctuarisé", f"{buffer_livret:,.0f} €", delta="Intouchable")
-    st.info("🏛️ **Doctrine Périmètre :** Zéro nouvelle Assurance-Vie. Priorité **PEA BoursoBank** pour les ETF éligibles Cœur MT/LT ; **CTO Bourso/LCL** réservés aux titres US, ETC Or et Swing CT (+ PEE/PERCO/PERO EDF & MPP).")
+    st.metric("🛡️ Matelas Livret A", f"{buffer_livret:,.0f} €", delta="Sanctuarisé")
 
     if st.button("⚡ Rafraîchir les données Live", type="primary", use_container_width=True):
         st.cache_data.clear()
         st.rerun()
+
+    st.markdown("##### 🔗 Accès Rapides")
+    _cr_url = os.getenv("COCKPIT_CRYPTO_URL", "").strip()
+    _gem_eq_url = os.getenv("GEMINI_EQUITY_CHAT_URL", "https://gemini.google.com/app").strip() or "https://gemini.google.com/app"
+    if _cr_url and hasattr(st, "link_button"):
+        st.link_button("🚀 Ouvrir Cockpit Crypto", _cr_url, use_container_width=True)
+    if hasattr(st, "link_button"):
+        st.link_button("✨ Gemini Actions SSOT", _gem_eq_url, use_container_width=True)
+        st.link_button("📊 Ouvrir Finary", "https://app.finary.com", use_container_width=True)
+
+    st.markdown("---")
+    show_eq_guides = st.toggle("📖 Afficher les guides d'aide", value=False, key="eq_show_guides")
+    st.caption("🏛️ **Périmètre :** Zéro Assurance-Vie. Priorité **PEA BoursoBank** (ETF Cœur), **CTO** (US/Or/Play).")
 
 # ==============================================================================
 # CONSOLIDATION DES DONNÉES LIVE & CLASSIFICATION SSOT
@@ -884,8 +903,10 @@ elif _eq_selected == _EQ_NAV_LABELS[1]:
             "TP1": tp1,
             "TP2": tp2 if tp2 > 0 else round(entry_p * 1.50, 2),
             "Stop-Loss": sl,
+            "SL ↔ TP1": compute_sl_tp1_progress(live_p, sl, tp1),
             "Marge SL": marge_sl,
             "Risque SL (€)": risque_sl_eur,
+            "Chart": f"https://finance.yahoo.com/quote/{ytick}" if ytick else "",
             "Statut": statut,
         })
 
@@ -927,15 +948,30 @@ elif _eq_selected == _EQ_NAV_LABELS[1]:
             "Marge SL": "{:+.1f}%",
             "Risque SL (€)": "{:+,.2f} €",
         })
-        st.dataframe(styler_spec, use_container_width=True, hide_index=True)
+        st.dataframe(
+            styler_spec,
+            use_container_width=True,
+            hide_index=True,
+            column_config={
+                "SL ↔ TP1": st.column_config.ProgressColumn(
+                    "SL ↔ TP1",
+                    help="Position du cours live entre Stop-Loss (0%) et TP1 (100%)",
+                    min_value=0,
+                    max_value=100,
+                    format="%.0f%%",
+                ),
+                "Chart": st.column_config.LinkColumn("Chart", display_text="📈 Yahoo"),
+            },
+        )
 
         st.markdown("---")
         st.subheader("⚡ Actions & Gestion Dynamique des Lignes Spéculatives")
-        sp_t1, sp_t2, sp_t3, sp_t4 = st.tabs([
-            "🛡️ Passage en Break-Even (1-Click)",
-            "✏️ Édition & Raccourcis SL/TP",
-            "🤖 Mode Auto TP/SL (IA)",
-            "🔒 Clôture & Archivage FIFO",
+        sp_t1, sp_t2, sp_t3, sp_t4, sp_t5 = st.tabs([
+            "🛡️ Break-Even (1-Click)",
+            "✏️ Édition SL/TP",
+            "🤖 Mode Auto IA",
+            "🔒 Clôture FIFO",
+            "📋 Importer Ticket Gemini",
         ])
 
         with sp_t1:
@@ -1037,6 +1073,47 @@ elif _eq_selected == _EQ_NAV_LABELS[1]:
                 st.rerun()
     else:
         st.info("Aucune ligne spéculative active en BDD.")
+
+    if enriched_spec:
+        with sp_t5:
+            st.caption("Collez un ticket d'ordre généré par votre Compétence Gemini Actions pour pré-remplir automatiquement l'ajout de position.")
+            raw_eq_tkt = st.text_area("Ticket d'ordre Gemini Bourse", height=140, key="ta_import_eq_tkt")
+            if st.button("🔍 Pré-remplir depuis le ticket", key="btn_parse_eq_tkt"):
+                st.session_state["parsed_eq_tkt"] = parse_equity_ticket(raw_eq_tkt)
+            _pt = st.session_state.get("parsed_eq_tkt", {})
+            if _pt:
+                ic1, ic2, ic3 = st.columns(3)
+                _in_sym = ic1.text_input("Nom du Titre", value=_pt.get("symbol", ""), key="imp_eq_sym")
+                _in_tkr = ic2.text_input("Ticker Yahoo", value=_pt.get("yahoo_ticker", ""), key="imp_eq_tkr")
+                _in_isin = ic3.text_input("Code ISIN", value=_pt.get("isin", ""), key="imp_eq_isin")
+                ic4, ic5, ic6 = st.columns(3)
+                _in_acc = ic4.selectbox("Compte", ["ORD DE SENANT", "CT DEPOT Bourse"], index=1 if "BOURSO" in str(_pt.get("account", "")).upper() else 0, key="imp_eq_acc")
+                _in_pru = ic5.number_input("PRU Exécuté (€)", min_value=0.0, value=float(_pt.get("price_entry", 0.0)), format="%.4f", key="imp_eq_pru")
+                _in_qty = ic6.number_input("Quantité", min_value=0.0, value=float(_pt.get("quantity", 0.0)), format="%.4f", key="imp_eq_qty")
+                ic7, ic8, ic9 = st.columns(3)
+                _in_amt = ic7.number_input("Montant Investi (€)", min_value=0.0, value=float(_pt.get("amount_eur", 0.0)), format="%.2f", key="imp_eq_amt")
+                _in_tp1 = ic8.number_input("TP1 (€)", min_value=0.0, value=float(_pt.get("tp1_price", 0.0)), format="%.4f", key="imp_eq_tp1")
+                _in_sl = ic9.number_input("Stop-Loss (€)", min_value=0.0, value=float(_pt.get("sl_price", 0.0)), format="%.4f", key="imp_eq_sl")
+                if st.button("✅ Enregistrer la position en BDD", type="primary", key="btn_save_imp_eq"):
+                    if _in_sym and _in_pru > 0:
+                        add_speculative_equity(
+                            symbol=_in_sym,
+                            account=_in_acc,
+                            price_entry=_in_pru,
+                            quantity=_in_qty if _in_qty > 0 else (_in_amt / _in_pru),
+                            amount_eur=_in_amt if _in_amt > 0 else (_in_qty * _in_pru),
+                            yahoo_ticker=_in_tkr,
+                            isin=_in_isin,
+                            tp1_price=_in_tp1 if _in_tp1 > 0 else round(_in_pru * 1.22, 4),
+                            sl_price=_in_sl if _in_sl > 0 else round(_in_pru * 0.88, 4),
+                            cw8_price_entry=cw8_live_price,
+                        )
+                        get_cached_open_speculative_equities.clear()
+                        del st.session_state["parsed_eq_tkt"]
+                        st.success(f"✅ Position {_in_sym} ({_in_tkr}) ajoutée au suivi Play !")
+                        st.rerun()
+                    else:
+                        st.warning("Veuillez renseigner au minimum le nom du titre et le PRU (€).")
 
     with st.expander("📋 Journal FIFO des Opérations Clôturées", expanded=False):
         hist_rows = get_closed_equity_history()
@@ -1602,223 +1679,233 @@ DONNÉES PATRIMONIALES & MACRO EN TEMPS RÉEL :
 # ONGLET 6 : ADMINISTRATION, MAPPING DES POCHES & SSOT CONTROL PANEL
 # ==============================================================================
 elif _eq_selected == _EQ_NAV_LABELS[5]:
-    with st.expander("📖 Guide de lecture — Administration & Gouvernance SSOT"):
-        st.markdown("""
-            Panneau de contrôle centralisé de votre infrastructure Bourse & Patrimoine :
-            * **Référentiel des Lignes Finary :** Reclassez à tout moment un titre entre **`LT_SALARIAL`**, **`MT_CORE_ETF`** et **`CT_SPECULATIVE`**, ou ajustez son ticker Yahoo Finance (`.PA`, `.DE`, US). Toute sortie de `CT_SPECULATIVE` clôture automatiquement le suivi TP/SL associé.
-            * **Paramètres Financiers (`.env`) :** Pilotez votre matelas Livret A sanctuarisé (**13 500 €**), votre salaire net socle et votre prime annuelle partagés avec le digest matinal.
-            * **Configuration Gemini & Prompts SSOT (`.md`) :** Éditez vos consignes d'investissement avec sauvegarde `.bak` automatique et notification Telegram.
-        """)
+    if show_eq_guides:
+        with st.expander("📖 Guide de lecture — Administration & Gouvernance SSOT"):
+            st.markdown("""
+                Panneau de contrôle centralisé de votre infrastructure Bourse & Patrimoine :
+                * **Référentiel des Lignes Finary :** Reclassez à tout moment un titre entre **`LT_SALARIAL`**, **`MT_CORE_ETF`** et **`CT_SPECULATIVE`**, ou ajustez son ticker Yahoo Finance (`.PA`, `.DE`, US). Toute sortie de `CT_SPECULATIVE` clôture automatiquement le suivi TP/SL associé.
+                * **Géographie Look-Through :** Surchargez manuellement les % par zone ou excluez un actif (Or, Crypto ETP…).
+                * **Paramètres Financiers (`.env`) & Prompts SSOT (`.md`) :** Éditez votre matelas Livret A, vos prompts et consultez les logs systemd.
+            """)
 
-    st.subheader("🗂️ Référentiel & Classification des Lignes Finary (Mapping SSOT)")
-    df_class = pd.DataFrame(classifications)
-    if not df_class.empty:
-        edited_df = st.data_editor(
-            df_class[["asset_key", "account", "name", "isin", "yahoo_ticker", "bucket"]],
-            column_config={
-                "asset_key": st.column_config.TextColumn("Clé SSOT", disabled=True),
-                "account": st.column_config.TextColumn("Compte Finary", disabled=True),
-                "name": st.column_config.TextColumn("Libellé Titre", disabled=True),
-                "isin": st.column_config.TextColumn("Code ISIN"),
-                "yahoo_ticker": st.column_config.TextColumn("Ticker Yahoo (.PA / US)"),
-                "bucket": st.column_config.SelectboxColumn(
-                    "Poche Stratégique",
-                    options=["LT_SALARIAL", "MT_CORE_ETF", "CT_SPECULATIVE"],
-                    required=True,
-                ),
-            },
-            hide_index=True,
-            use_container_width=True,
-            key="editor_equity_mapping",
-        )
+    adm_t1, adm_t2, adm_t3, adm_t4, adm_t5 = st.tabs([
+        "🗂️ Mapping Poches",
+        "🌍 Géographie",
+        "⚙️ Paramètres (.env)",
+        "📜 Prompts SSOT",
+        "📜 Logs Systemd",
+    ])
 
-        if st.button("💾 Sauvegarder le Mapping des Poches & Tickers", type="primary"):
-            rows_snapshot = edited_df.to_dict(orient="records")
-            orig_map = {c["asset_key"]: c for c in classifications}
-            for r in rows_snapshot:
-                o = orig_map.get(r["asset_key"], {})
-                if (
-                    str(r["isin"] or "").strip() != str(o.get("isin") or "").strip()
-                    or str(r["yahoo_ticker"] or "").strip() != str(o.get("yahoo_ticker") or "").strip()
-                    or r["bucket"] != o.get("bucket")
-                ):
-                    upsert_asset_classification(
-                        asset_key=r["asset_key"],
-                        name=r["name"],
-                        account=r["account"],
-                        isin=str(r["isin"] or "").strip(),
-                        yahoo_ticker=str(r["yahoo_ticker"] or "").strip(),
-                        bucket=r["bucket"],
-                    )
-
-            conn_sync = get_connection()
-            closed_reclass = []
-            try:
-                cur_sync = conn_sync.cursor()
-                for r in rows_snapshot:
-                    ytkr_clean = str(r["yahoo_ticker"] or "").strip()
-                    isin_clean = str(r["isin"] or "").strip()
-                    if ytkr_clean:
-                        cur_sync.execute(
-                            "UPDATE speculative_equities SET yahoo_ticker = ? WHERE symbol = ? AND account = ? AND status = 'OPEN'",
-                            (ytkr_clean, r["name"], r["account"]),
-                        )
-                    if r["bucket"] != "CT_SPECULATIVE":
-                        if isin_clean:
-                            cur_sync.execute(
-                                "SELECT id FROM speculative_equities WHERE status = 'OPEN' AND ((symbol = ? AND account = ?) OR (isin = ? AND account = ?))",
-                                (r["name"], r["account"], isin_clean, r["account"]),
-                            )
-                        else:
-                            cur_sync.execute(
-                                "SELECT id FROM speculative_equities WHERE status = 'OPEN' AND symbol = ? AND account = ?",
-                                (r["name"], r["account"]),
-                            )
-                        for (tid_c,) in cur_sync.fetchall():
-                            cur_sync.execute(
-                                "UPDATE speculative_equities SET status = 'RECLASSIFIED_CORE', step = 'CLOSED', closed_at = datetime('now') WHERE id = ?",
-                                (tid_c,),
-                            )
-                            closed_reclass.append(r["name"])
-                conn_sync.commit()
-            finally:
-                conn_sync.close()
-            get_cached_all_classifications.clear()
-            get_cached_open_speculative_equities.clear()
-            get_cached_equity_reconciliation.clear()
-            reclass_note = f"\n• Clôturé(s) du suivi Play : {', '.join(closed_reclass)}" if closed_reclass else ""
-            send_telegram_notify(f"🗂️ *MAPPING DES POCHES BOURSE MIS À JOUR VIA WEB*{reclass_note}")
-            st.success("✅ Classification et tickers Yahoo mis à jour en base de données !")
-            st.rerun()
-
-    st.markdown("---")
-    st.subheader("🌍 Mapping Géographique Personnalisé (Surcharges Look-Through)")
-    st.caption("Ajustez manuellement la répartition géographique d'un fonds (ex. PERCO / PEG / Mon Petit Placement) ou excluez un actif du calcul géographique (Or, Crypto ETP, Monétaire).")
-
-    _geo_admin_map = get_cached_geo_allocations()
-    _geo_line_opts = {
-        f"{x['name']} ({x['account']}) — {x['value_eur']:,.0f} €": x
-        for x in sorted(enriched_all_lines, key=lambda l: l["value_eur"], reverse=True)
-    }
-    if _geo_line_opts:
-        _sel_geo_lbl = st.selectbox("Ligne à configurer", options=list(_geo_line_opts.keys()), key="sel_geo_admin_line")
-        _sel_line = _geo_line_opts[_sel_geo_lbl]
-        _cur_geo = resolve_asset_geo(_sel_line, custom_geo_map=_geo_admin_map)
-        st.caption(f"Détection actuelle : **{_cur_geo['source']}**")
-
-        _is_ng = st.checkbox(
-            "🪙 Exclure cet actif du calcul géographique (Or, Crypto ETP, Cash, Matières premières…)",
-            value=bool(_cur_geo.get("is_non_geo")),
-            key=f"chk_ng_{_sel_line['asset_key']}",
-        )
-        _ng_reason = ""
-        _new_weights = {}
-        if _is_ng:
-            _ng_reason = st.text_input(
-                "Motif d'exclusion",
-                value=_cur_geo.get("non_geo_reason") or "Hors périmètre géographique",
-                key=f"txt_ng_{_sel_line['asset_key']}",
+    with adm_t1:
+        st.subheader("🗂️ Référentiel & Classification des Lignes Finary (Mapping SSOT)")
+        df_class = pd.DataFrame(classifications)
+        if not df_class.empty:
+            edited_df = st.data_editor(
+                df_class[["asset_key", "account", "name", "isin", "yahoo_ticker", "bucket"]],
+                column_config={
+                    "asset_key": st.column_config.TextColumn("Clé SSOT", disabled=True),
+                    "account": st.column_config.TextColumn("Compte Finary", disabled=True),
+                    "name": st.column_config.TextColumn("Libellé Titre", disabled=True),
+                    "isin": st.column_config.TextColumn("Code ISIN"),
+                    "yahoo_ticker": st.column_config.TextColumn("Ticker Yahoo (.PA / US)"),
+                    "bucket": st.column_config.SelectboxColumn(
+                        "Poche Stratégique",
+                        options=["LT_SALARIAL", "MT_CORE_ETF", "CT_SPECULATIVE"],
+                        required=True,
+                    ),
+                },
+                hide_index=True,
+                use_container_width=True,
+                key="editor_equity_mapping",
             )
-        else:
-            _w_cols = st.columns(3)
-            _cur_w = _cur_geo.get("weights") or {}
-            for idx_r, reg in enumerate(GEO_REGIONS):
-                with _w_cols[idx_r % 3]:
-                    _new_weights[reg["key"]] = st.number_input(
-                        f"{reg['label']} (%)",
-                        min_value=0.0,
-                        max_value=100.0,
-                        value=float(_cur_w.get(reg["key"], 0.0)),
-                        step=1.0,
-                        key=f"geo_w_{_sel_line['asset_key']}_{reg['key']}",
-                    )
-            _w_sum = sum(_new_weights.values())
-            st.caption(f"Somme saisie : **{_w_sum:.1f} %** (normalisée automatiquement à 100 % lors du calcul).")
 
-        gb1, gb2 = st.columns(2)
-        with gb1:
-            if st.button("💾 Enregistrer la répartition géographique", type="primary", use_container_width=True, key="btn_save_geo_ov"):
-                upsert_geo_allocation(
-                    _sel_line["asset_key"],
-                    is_non_geo=_is_ng,
-                    non_geo_reason=_ng_reason,
-                    weights={} if _is_ng else _new_weights,
-                )
-                get_cached_geo_allocations.clear()
-                st.success(f"✅ Répartition géographique enregistrée pour {_sel_line['name']} !")
+            if st.button("💾 Sauvegarder le Mapping des Poches & Tickers", type="primary"):
+                rows_snapshot = edited_df.to_dict(orient="records")
+                orig_map = {c["asset_key"]: c for c in classifications}
+                for r in rows_snapshot:
+                    o = orig_map.get(r["asset_key"], {})
+                    if (
+                        str(r["isin"] or "").strip() != str(o.get("isin") or "").strip()
+                        or str(r["yahoo_ticker"] or "").strip() != str(o.get("yahoo_ticker") or "").strip()
+                        or r["bucket"] != o.get("bucket")
+                    ):
+                        upsert_asset_classification(
+                            asset_key=r["asset_key"],
+                            name=r["name"],
+                            account=r["account"],
+                            isin=str(r["isin"] or "").strip(),
+                            yahoo_ticker=str(r["yahoo_ticker"] or "").strip(),
+                            bucket=r["bucket"],
+                        )
+
+                conn_sync = get_connection()
+                closed_reclass = []
+                try:
+                    cur_sync = conn_sync.cursor()
+                    for r in rows_snapshot:
+                        ytkr_clean = str(r["yahoo_ticker"] or "").strip()
+                        isin_clean = str(r["isin"] or "").strip()
+                        if ytkr_clean:
+                            cur_sync.execute(
+                                "UPDATE speculative_equities SET yahoo_ticker = ? WHERE symbol = ? AND account = ? AND status = 'OPEN'",
+                                (ytkr_clean, r["name"], r["account"]),
+                            )
+                        if r["bucket"] != "CT_SPECULATIVE":
+                            if isin_clean:
+                                cur_sync.execute(
+                                    "SELECT id FROM speculative_equities WHERE status = 'OPEN' AND ((symbol = ? AND account = ?) OR (isin = ? AND account = ?))",
+                                    (r["name"], r["account"], isin_clean, r["account"]),
+                                )
+                            else:
+                                cur_sync.execute(
+                                    "SELECT id FROM speculative_equities WHERE status = 'OPEN' AND symbol = ? AND account = ?",
+                                    (r["name"], r["account"]),
+                                )
+                            for (tid_c,) in cur_sync.fetchall():
+                                cur_sync.execute(
+                                    "UPDATE speculative_equities SET status = 'RECLASSIFIED_CORE', step = 'CLOSED', closed_at = datetime('now') WHERE id = ?",
+                                    (tid_c,),
+                                )
+                                closed_reclass.append(r["name"])
+                    conn_sync.commit()
+                finally:
+                    conn_sync.close()
+                get_cached_all_classifications.clear()
+                get_cached_open_speculative_equities.clear()
+                get_cached_equity_reconciliation.clear()
+                reclass_note = f"\n• Clôturé(s) du suivi Play : {', '.join(closed_reclass)}" if closed_reclass else ""
+                send_telegram_notify(f"🗂️ *MAPPING DES POCHES BOURSE MIS À JOUR VIA WEB*{reclass_note}")
+                st.success("✅ Classification et tickers Yahoo mis à jour en base de données !")
                 st.rerun()
-        with gb2:
-            if _sel_line["asset_key"] in _geo_admin_map:
-                if st.button("🔄 Réinitialiser (retour détection auto)", use_container_width=True, key="btn_del_geo_ov"):
-                    delete_geo_allocation(_sel_line["asset_key"])
+
+    with adm_t2:
+        st.subheader("🌍 Mapping Géographique Personnalisé (Surcharges Look-Through)")
+        st.caption("Ajustez manuellement la répartition géographique d'un fonds (ex. PERCO / PEG / Mon Petit Placement) ou excluez un actif du calcul géographique (Or, Crypto ETP, Monétaire).")
+
+        _geo_admin_map = get_cached_geo_allocations()
+        _geo_line_opts = {
+            f"{x['name']} ({x['account']}) — {x['value_eur']:,.0f} €": x
+            for x in sorted(enriched_all_lines, key=lambda l: l["value_eur"], reverse=True)
+        }
+        if _geo_line_opts:
+            _sel_geo_lbl = st.selectbox("Ligne à configurer", options=list(_geo_line_opts.keys()), key="sel_geo_admin_line")
+            _sel_line = _geo_line_opts[_sel_geo_lbl]
+            _cur_geo = resolve_asset_geo(_sel_line, custom_geo_map=_geo_admin_map)
+            st.caption(f"Détection actuelle : **{_cur_geo['source']}**")
+
+            _is_ng = st.checkbox(
+                "🪙 Exclure cet actif du calcul géographique (Or, Crypto ETP, Cash, Matières premières…)",
+                value=bool(_cur_geo.get("is_non_geo")),
+                key=f"chk_ng_{_sel_line['asset_key']}",
+            )
+            _ng_reason = ""
+            _new_weights = {}
+            if _is_ng:
+                _ng_reason = st.text_input(
+                    "Motif d'exclusion",
+                    value=_cur_geo.get("non_geo_reason") or "Hors périmètre géographique",
+                    key=f"txt_ng_{_sel_line['asset_key']}",
+                )
+            else:
+                _w_cols = st.columns(3)
+                _cur_w = _cur_geo.get("weights") or {}
+                for idx_r, reg in enumerate(GEO_REGIONS):
+                    with _w_cols[idx_r % 3]:
+                        _new_weights[reg["key"]] = st.number_input(
+                            f"{reg['label']} (%)",
+                            min_value=0.0,
+                            max_value=100.0,
+                            value=float(_cur_w.get(reg["key"], 0.0)),
+                            step=1.0,
+                            key=f"geo_w_{_sel_line['asset_key']}_{reg['key']}",
+                        )
+                _w_sum = sum(_new_weights.values())
+                st.caption(f"Somme saisie : **{_w_sum:.1f} %** (normalisée automatiquement à 100 % lors du calcul).")
+
+            gb1, gb2 = st.columns(2)
+            with gb1:
+                if st.button("💾 Enregistrer la répartition géographique", type="primary", use_container_width=True, key="btn_save_geo_ov"):
+                    upsert_geo_allocation(
+                        _sel_line["asset_key"],
+                        is_non_geo=_is_ng,
+                        non_geo_reason=_ng_reason,
+                        weights={} if _is_ng else _new_weights,
+                    )
                     get_cached_geo_allocations.clear()
-                    st.success("🔄 Surcharge supprimée : retour à la détection automatique.")
+                    st.success(f"✅ Répartition géographique enregistrée pour {_sel_line['name']} !")
+                    st.rerun()
+            with gb2:
+                if _sel_line["asset_key"] in _geo_admin_map:
+                    if st.button("🔄 Réinitialiser (retour détection auto)", use_container_width=True, key="btn_del_geo_ov"):
+                        delete_geo_allocation(_sel_line["asset_key"])
+                        get_cached_geo_allocations.clear()
+                        st.success("🔄 Surcharge supprimée : retour à la détection automatique.")
+                        st.rerun()
+
+    with adm_t3:
+        st.subheader("⚙️ Paramètres Financiers & Matelas de Sécurité (`.env`)")
+        env_c1, env_c2, env_c3 = st.columns(3)
+        new_buffer = env_c1.number_input("🛡️ Matelas Livret A Sanctuarisé (€)", value=float(os.getenv("EMERGENCY_FUND_BUFFER_EUR", "13500.0")), step=500.0)
+        new_sal = env_c2.number_input("💼 Salaire Net Socle Mensuel (€)", value=float(os.getenv("SALARY_BASE_NET_MONTHLY_EUR", "5500.0")), step=100.0)
+        new_bonus = env_c3.number_input("🎯 Prime Annuelle Nette (€)", value=float(os.getenv("ANNUAL_BONUS_NET_EUR", "8000.0")), step=500.0)
+
+        if st.button("💾 Mettre à jour les paramètres dans .env"):
+            if os.path.exists(_ENV_PATH):
+                with open(_ENV_PATH, "r", encoding="utf-8") as f:
+                    env_lines = f.readlines()
+                updates = {
+                    "EMERGENCY_FUND_BUFFER_EUR": f"{new_buffer:.2f}",
+                    "SALARY_BASE_NET_MONTHLY_EUR": f"{new_sal:.2f}",
+                    "ANNUAL_BONUS_NET_EUR": f"{new_bonus:.2f}",
+                }
+                new_env_lines = []
+                seen_keys = set()
+                for line in env_lines:
+                    k = line.split("=")[0].strip() if "=" in line else ""
+                    if k in updates:
+                        new_env_lines.append(f"{k}={updates[k]}\n")
+                        seen_keys.add(k)
+                    else:
+                        new_env_lines.append(line)
+                for k, v in updates.items():
+                    if k not in seen_keys:
+                        new_env_lines.append(f"{k}={v}\n")
+                with open(_ENV_PATH, "w", encoding="utf-8") as f:
+                    f.writelines(new_env_lines)
+                st.cache_data.clear()
+                send_telegram_notify(f"⚙️ *PARAMÈTRES PATRIMONIAUX MIS À JOUR*\n• Buffer Livret A : **{new_buffer:,.0f} €**")
+                st.success("✅ Paramètres enregistrés dans `.env` !")
+                st.rerun()
+
+    with adm_t4:
+        st.subheader("📜 Administration des Prompts System SSOT (`.md`)")
+        if PROMPT_LOADER_AVAILABLE:
+            all_p = sorted(list(set(list_available_prompts() + ["equity_advisor_speculative", "equity_risk_manager", "equity_macro_arbitrage", "equity_auto_tpsl", "wealth_advisory"])))
+            sel_p = st.selectbox("Fichier Prompt à éditer", options=all_p, format_func=lambda x: f"prompts/{x}.md", key="sel_eq_prompt_admin")
+            raw_p_txt = get_raw_prompt(sel_p)
+            edited_p_txt = st.text_area(f"Contenu — prompts/{sel_p}.md", value=raw_p_txt, height=280, key=f"ta_eq_{sel_p}")
+            pc1, pc2 = st.columns(2)
+            if pc1.button("💾 Enregistrer le Prompt", type="primary", key=f"sv_eq_{sel_p}"):
+                if save_system_prompt(sel_p, edited_p_txt):
+                    st.cache_data.clear()
+                    send_telegram_notify(f"📜 *PROMPT SSOT BOURSE MODIFIÉ*\n• `prompts/{sel_p}.md` sauvegardé (backup `.bak` créé).")
+                    st.success(f"✅ Prompt `prompts/{sel_p}.md` sauvegardé (backup `.bak` créé) !")
+                    st.rerun()
+            if pc2.button("🔄 Restaurer Backup (.bak)", key=f"rs_eq_{sel_p}"):
+                if restore_backup_prompt(sel_p):
+                    st.cache_data.clear()
+                    send_telegram_notify(f"🔄 *PROMPT SSOT BOURSE RESTAURÉ*\n• `prompts/{sel_p}.md` restauré depuis `.bak`.")
+                    st.success(f"✅ Prompt `prompts/{sel_p}.md` restauré !")
                     st.rerun()
 
-    st.markdown("---")
-    st.subheader("⚙️ Paramètres Financiers & Matelas de Sécurité (`.env`)")
-    env_c1, env_c2, env_c3 = st.columns(3)
-    new_buffer = env_c1.number_input("🛡️ Matelas Livret A Sanctuarisé (€)", value=float(os.getenv("EMERGENCY_FUND_BUFFER_EUR", "13500.0")), step=500.0)
-    new_sal = env_c2.number_input("💼 Salaire Net Socle Mensuel (€)", value=float(os.getenv("SALARY_BASE_NET_MONTHLY_EUR", "5500.0")), step=100.0)
-    new_bonus = env_c3.number_input("🎯 Prime Annuelle Nette (€)", value=float(os.getenv("ANNUAL_BONUS_NET_EUR", "8000.0")), step=500.0)
-
-    if st.button("💾 Mettre à jour les paramètres dans .env"):
-        if os.path.exists(_ENV_PATH):
-            with open(_ENV_PATH, "r", encoding="utf-8") as f:
-                env_lines = f.readlines()
-            updates = {
-                "EMERGENCY_FUND_BUFFER_EUR": f"{new_buffer:.2f}",
-                "SALARY_BASE_NET_MONTHLY_EUR": f"{new_sal:.2f}",
-                "ANNUAL_BONUS_NET_EUR": f"{new_bonus:.2f}",
-            }
-            new_env_lines = []
-            seen_keys = set()
-            for line in env_lines:
-                k = line.split("=")[0].strip() if "=" in line else ""
-                if k in updates:
-                    new_env_lines.append(f"{k}={updates[k]}\n")
-                    seen_keys.add(k)
-                else:
-                    new_env_lines.append(line)
-            for k, v in updates.items():
-                if k not in seen_keys:
-                    new_env_lines.append(f"{k}={v}\n")
-            with open(_ENV_PATH, "w", encoding="utf-8") as f:
-                f.writelines(new_env_lines)
-            st.cache_data.clear()
-            send_telegram_notify(f"⚙️ *PARAMÈTRES PATRIMONIAUX MIS À JOUR*\n• Buffer Livret A : **{new_buffer:,.0f} €**")
-            st.success("✅ Paramètres enregistrés dans `.env` !")
+    with adm_t5:
+        st.subheader("📜 Journaux Système en Direct (Systemd Logs)")
+        log_srv = st.selectbox("Service à inspecter", ["equity-streamlit.service", "equity-cloudflare.service", "finary-bot.service"])
+        if st.button("🔄 Rafraîchir les logs", key="btn_eq_logs"):
             st.rerun()
-
-    st.markdown("---")
-    st.subheader("📜 Administration des Prompts System SSOT (`.md`)")
-    if PROMPT_LOADER_AVAILABLE:
-        all_p = sorted(list(set(list_available_prompts() + ["equity_advisor_speculative", "equity_risk_manager", "equity_macro_arbitrage", "equity_auto_tpsl", "wealth_advisory"])))
-        sel_p = st.selectbox("Fichier Prompt à éditer", options=all_p, format_func=lambda x: f"prompts/{x}.md", key="sel_eq_prompt_admin")
-        raw_p_txt = get_raw_prompt(sel_p)
-        edited_p_txt = st.text_area(f"Contenu — prompts/{sel_p}.md", value=raw_p_txt, height=280, key=f"ta_eq_{sel_p}")
-        pc1, pc2 = st.columns(2)
-        if pc1.button("💾 Enregistrer le Prompt", type="primary", key=f"sv_eq_{sel_p}"):
-            if save_system_prompt(sel_p, edited_p_txt):
-                st.cache_data.clear()
-                send_telegram_notify(f"📜 *PROMPT SSOT BOURSE MODIFIÉ*\n• `prompts/{sel_p}.md` sauvegardé (backup `.bak` créé).")
-                st.success(f"✅ Prompt `prompts/{sel_p}.md` sauvegardé (backup `.bak` créé) !")
-                st.rerun()
-        if pc2.button("🔄 Restaurer Backup (.bak)", key=f"rs_eq_{sel_p}"):
-            if restore_backup_prompt(sel_p):
-                st.cache_data.clear()
-                send_telegram_notify(f"🔄 *PROMPT SSOT BOURSE RESTAURÉ*\n• `prompts/{sel_p}.md` restauré depuis `.bak`.")
-                st.success(f"✅ Prompt `prompts/{sel_p}.md` restauré !")
-                st.rerun()
-
-    st.markdown("---")
-    st.subheader("📜 Journaux Système en Direct (Systemd Logs)")
-    log_srv = st.selectbox("Service à inspecter", ["equity-streamlit.service", "equity-cloudflare.service", "finary-bot.service"])
-    if st.button("🔄 Rafraîchir les logs", key="btn_eq_logs"):
-        st.rerun()
-    try:
-        res_log = subprocess.run(f"journalctl -u {log_srv} -n 25 --no-pager", shell=True, capture_output=True, text=True, timeout=3)
-        out_log = res_log.stdout if res_log.returncode == 0 and res_log.stdout.strip() else f"Astuce SSH : sudo journalctl -u {log_srv} -n 25"
-    except Exception as e:
-        out_log = str(e)
-    st.text_area(f"Logs pour {log_srv}", out_log, height=220)
+        try:
+            res_log = subprocess.run(f"journalctl -u {log_srv} -n 25 --no-pager", shell=True, capture_output=True, text=True, timeout=3)
+            out_log = res_log.stdout if res_log.returncode == 0 and res_log.stdout.strip() else f"Astuce SSH : sudo journalctl -u {log_srv} -n 25"
+        except Exception as e:
+            out_log = str(e)
+        st.text_area(f"Logs pour {log_srv}", out_log, height=220)
