@@ -37,10 +37,33 @@ _LIVE_DATA_MARKERS = [
 ]
 
 
-def strip_static_rules_for_gem(full_prompt: str, skill_name: str = "", doctrine_file: str = "") -> str:
+def _resolve_active_role_label(prompt_title: str, is_crypto: bool) -> str:
+    """Identifie de façon déterministe le RÔLE exact à activer dans Doctrine_*_SSOT.txt."""
+    t = (prompt_title or "").lower()
+    if is_crypto:
+        if any(k in t for k in ("sl", "stop-loss", "protection", "risque", "sécurité")):
+            return "SOCLE DOCTRINAL IMMUABLE (project_rules.md) + RÔLE 3 : AUDIT RISK MANAGEMENT & SL (risk_manager.md)"
+        if any(k in t for k in ("macro", "core", "rééquilibrage", "arbitrage")):
+            return "SOCLE DOCTRINAL IMMUABLE (project_rules.md) + RÔLE 2 : ARBITRAGE MACRO & CORE (macro_arbitrage.md)"
+        return "SOCLE DOCTRINAL IMMUABLE (project_rules.md) + RÔLE 1 : SPÉCULATIF SWING 1–30J (advisor_speculative.md)"
+    else:
+        if any(k in t for k in ("sl", "stop-loss", "protection", "tax-loss", "risque")):
+            return "RÔLE 3 : AUDIT RISQUE SL & TAX-LOSS CTO (equity_risk_manager.md)"
+        if any(k in t for k in ("macro", "mt/lt", "fléchage", "arbitrage")):
+            return "RÔLE 2 : ALLOCATION MACRO & CŒUR MT/LT (equity_macro_arbitrage.md)"
+        return "RÔLE 1 : POCHE SPÉCULATIVE ACTIONS CHOCS (equity_advisor_speculative.md)"
+
+
+def strip_static_rules_for_gem(
+    full_prompt: str,
+    skill_name: str = "",
+    doctrine_file: str = "",
+    active_role_label: str = "",
+) -> str:
     """
     Extrait uniquement la partie données live + consigne finale pour une Compétence Gemini
-    qui dispose déjà des règles statiques dans Google Drive (`Doctrine_*_SSOT.txt`).
+    qui dispose déjà des règles statiques dans Google Drive (`Doctrine_*_SSOT.txt`),
+    en précisant explicitement en en-tête le RÔLE exact à activer.
     """
     if not full_prompt:
         return ""
@@ -51,12 +74,17 @@ def strip_static_rules_for_gem(full_prompt: str, skill_name: str = "", doctrine_
             best_idx = idx
     if best_idx is not None and best_idx > 200:
         skill_hint = (
-            f"Utilise la compétence `{skill_name}` (et le référentiel `{doctrine_file}`) "
-            if skill_name else "Applique la doctrine SSOT configurée dans la compétence "
+            f"Utilise la compétence `{skill_name}` (référentiel `{doctrine_file}`)."
+            if skill_name else "Applique la doctrine SSOT configurée dans la compétence."
+        )
+        role_directive = (
+            f"\n🎯 **RÔLE ACTIF IMPÉRATIF :** Applique **EXCLUSIVEMENT** la section **`{active_role_label}`** "
+            f"de `{doctrine_file}` (ignore les deux autres rôles pour cette réponse)."
+            if active_role_label else ""
         )
         header = (
             f"# ⚡ DONNÉES LIVE DU {datetime.datetime.now().strftime('%d/%m/%Y %H:%M')}\n"
-            f"{skill_hint}pour analyser les données temps réel ci-dessous :\n\n"
+            f"{skill_hint}{role_directive}\n\n"
         )
         return header + full_prompt[best_idx:].lstrip()
     return full_prompt
@@ -243,6 +271,7 @@ def render_prompt_transfer_panel(
     is_crypto = "crypto" in cockpit_kind.lower()
     skill_name = "stratege-crypto-ssot" if is_crypto else "stratege-actions-ssot"
     doctrine_file = "Doctrine_Crypto_SSOT.txt" if is_crypto else "Doctrine_Actions_SSOT.txt"
+    active_role_label = _resolve_active_role_label(prompt_title, is_crypto)
 
     gem_mode = st_mod.checkbox(
         f"⚡ Mode Compétence Gemini (`{skill_name}` — données live uniquement, sans ré-injecter les règles statiques)",
@@ -250,7 +279,12 @@ def render_prompt_transfer_panel(
         key=f"{key_prefix}_gem_mode",
     )
     active_prompt = (
-        strip_static_rules_for_gem(full_prompt, skill_name=skill_name, doctrine_file=doctrine_file)
+        strip_static_rules_for_gem(
+            full_prompt,
+            skill_name=skill_name,
+            doctrine_file=doctrine_file,
+            active_role_label=active_role_label,
+        )
         if gem_mode else full_prompt
     )
     est_tok = int(len(active_prompt) / 3.8)
