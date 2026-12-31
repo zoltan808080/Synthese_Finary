@@ -208,7 +208,7 @@ def get_cached_open_positions():
 
 
 @st.cache_data(ttl=900, max_entries=4, show_spinner=False)
-def get_cached_dynamic_candidates(top_n=15, min_volume_usd=4_000_000):
+def get_cached_dynamic_candidates(top_n=15, min_volume_usd=2_000_000):
     if DISCOVERY_ENGINE_AVAILABLE:
         try:
             return get_dynamic_speculative_candidates(top_n=top_n, min_volume_usd=min_volume_usd)
@@ -1861,7 +1861,7 @@ elif active_view == "🔭 Marché & Screener":
         if DISCOVERY_ENGINE_AVAILABLE:
             try:
                 candidates_admin, symbols_admin = get_dynamic_speculative_candidates(
-                    top_n=15, min_volume_usd=4_000_000, force_refresh=force_rescan
+                    top_n=15, min_volume_usd=2_000_000, force_refresh=force_rescan
                 )
                 if force_rescan:
                     st.success("✅ Marché réanalysé en direct avec succès !")
@@ -2591,7 +2591,7 @@ elif active_view == "🤖 Stratège IA":
                 if DISCOVERY_ENGINE_AVAILABLE:
                     try:
                         dyn_candidates_ai, dyn_symbols_ai = get_dynamic_speculative_candidates(
-                            top_n=15, min_volume_usd=4_000_000
+                            top_n=15, min_volume_usd=2_000_000
                         )
                     except Exception:
                         pass

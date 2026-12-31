@@ -44,7 +44,7 @@ La Dominance Bitcoin (BTC.D) n'est plus un interrupteur binaire d'interdiction, 
 ---
 
 ### 🔍 4. MOTEUR DE DÉCOUVERTE DYNAMIQUE & VERROUS QUALITÉ (v4.3.1)
-- Le vivier spéculatif explore en temps réel les marchés liquides Spot/Perp d'OKX et Kraken ($\ge 4\text{ M}\$$ de volume quotidien).
+- Le vivier spéculatif explore en temps réel les marchés liquides Spot/Perp d'OKX et Kraken ($\ge 2\text{ M}\$$ de volume quotidien).
 - Sont exclus d'office : les Majeures, les Piliers CORE, les positions en cours, les Stablecoins, les matières premières tokenisées (`XAUT`, `PAXG`), les actions tokenisées (`xStocks`) et les jetons centralisés d'exchanges (`OKB`, etc.).
 - Les memecoins très liquides (`DOGE`, `PEPE`, etc.) sont acceptés s'ils valident un setup technique irréprochable.
 - **Filtres Alpha par Profil :**

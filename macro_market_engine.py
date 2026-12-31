@@ -9,10 +9,15 @@ Regroupe :
 - Benchmark des Piliers CORE du Marché (Top 25-30 hors Memes/CEX/Stables) pour arbitrage et onboarding
 """
 
+import json
+import os
 import sys
 import time
 import functools
+from pathlib import Path
 import requests
+
+_MACRO_CACHE_FILE = Path(__file__).resolve().parent / "config" / "macro_last_known.json"
 
 
 # Décorateur de cache hybride : compatible Streamlit et scripts CLI / Cron (sans charger streamlit en CLI)
@@ -154,7 +159,8 @@ def check_circuit_breaker(threshold_pct=-5.0):
 def get_macro_market_indicators():
     """
     Récupère les métriques macro globales (BTC.D, TOTAL3, Stablecoins Cap).
-    Returns: dict avec dominance, total3 en Mds $ et stablecoins cap en Mds $.
+    En cas de 429/timeout CoinGecko, réutilise le dernier relevé live valide (< 24h)
+    au lieu de basculer à tort sur un fallback statique à 60.0%.
     """
     indicators = {
         "btc_dominance": 60.0,
@@ -164,9 +170,25 @@ def get_macro_market_indicators():
         "status": "fallback",
     }
 
+    # Charger le dernier relevé live connu (< 24h) comme fallback prioritaire
+    if _MACRO_CACHE_FILE.exists():
+        try:
+            cached = json.loads(_MACRO_CACHE_FILE.read_text(encoding="utf-8"))
+            if (time.time() - float(cached.get("_ts", 0))) < 86400 and cached.get("btc_dominance", 0) > 0:
+                indicators.update({
+                    "btc_dominance": float(cached["btc_dominance"]),
+                    "eth_dominance": float(cached.get("eth_dominance", 10.5)),
+                    "total3_usd_b": float(cached.get("total3_usd_b", 700.0)),
+                    "stablecoins_cap_b": float(cached.get("stablecoins_cap_b", 250.0)),
+                    "status": "cached_fallback",
+                })
+        except Exception:
+            pass
+
     # 1. CoinGecko Global Market API
+    live_cg_ok = False
     try:
-        res = requests.get("https://api.coingecko.com/api/v3/global", headers=DEFAULT_HEADERS, timeout=3.0)
+        res = requests.get("https://api.coingecko.com/api/v3/global", headers=DEFAULT_HEADERS, timeout=4.0)
         if res.status_code == 200:
             data = res.json().get("data", {})
             mcap_pct = data.get("market_cap_percentage", {})
@@ -185,13 +207,14 @@ def get_macro_market_indicators():
                 total3_val = total_mcap_usd * (alts_pct / 100.0)
                 indicators["total3_usd_b"] = round(total3_val / 1e9, 1)
                 indicators["status"] = "live"
+                live_cg_ok = True
     except Exception:
         pass
 
     # 2. DefiLlama Stablecoins API
     try:
         res_stables = requests.get(
-            "https://stablecoins.llama.fi/stablecoins", headers=DEFAULT_HEADERS, timeout=3.0
+            "https://stablecoins.llama.fi/stablecoins", headers=DEFAULT_HEADERS, timeout=4.0
         )
         if res_stables.status_code == 200:
             stables_list = res_stables.json().get("peggedAssets", [])
@@ -207,6 +230,17 @@ def get_macro_market_indicators():
                 indicators["stablecoins_cap_b"] = round(total_stables_usd / 1e9, 1)
     except Exception:
         pass
+
+    # Persister le relevé live réussi pour protéger contre les 429 CoinGecko ultérieurs
+    if live_cg_ok:
+        try:
+            _MACRO_CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
+            tmp_path = _MACRO_CACHE_FILE.with_suffix(".tmp")
+            payload = {**indicators, "_ts": time.time()}
+            tmp_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+            os.replace(tmp_path, _MACRO_CACHE_FILE)
+        except Exception:
+            pass
 
     return indicators
 
@@ -293,7 +327,7 @@ def evaluate_macro_regime(
     elif btc_dominance >= 60.0:
         regime = "BTC_LED_MARKET"
         gatekeeper_locked = False
-        macro_pillar_score = "3.0/5 ⭐ (Sélectivité Alpha)"
+        macro_pillar_score = "3.5/5 ⭐ (Sélectivité Alpha)"
         gatekeeper_desc = (
             f"🧭 RÉGIME BTC_LED_MARKET (BTC.D: {btc_dominance:.1f}% >= 60.0%, BTC 24h: {btc_24h_pct:+.2f}%) : "
             "Le Bitcoin mène le flux mais AUCUN blocage binaire n'est appliqué. Trading Moonbag et arbitrages CORE "

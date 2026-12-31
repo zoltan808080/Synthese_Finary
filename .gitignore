@@ -20,6 +20,7 @@ save/
 portfolio_history.json
 equity_alerts_state.json
 equities_raw_catalog.json
+config/macro_last_known.json
 jwt.json
 localCookiesMozilla.txt
 cloudflare

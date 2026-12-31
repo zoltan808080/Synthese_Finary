@@ -565,7 +565,7 @@ def generate_crypto_speculative_report():
     if DISCOVERY_ENGINE_AVAILABLE and not is_crash:
         try:
             dynamic_candidates, dynamic_symbols = get_dynamic_speculative_candidates(
-                top_n=15, min_volume_usd=4_000_000, force_refresh=True
+                top_n=15, min_volume_usd=2_000_000, force_refresh=True
             )
             logging.info(f"🔍 Vivier dynamique injecté : {len(dynamic_candidates)} candidats ({', '.join(dynamic_symbols[:6])}...)")
         except Exception as e:
